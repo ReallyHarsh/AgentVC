@@ -41,6 +41,7 @@ def contract_snapshot(contract: Contract) -> dict[str, Any]:
         "kind": contract.kind,
         "before": contract.before_text,
         "after": contract.after_text,
+        "new_symbol": contract.new_symbol,
         "status": contract.status,
         "branch": contract.branch,
     }

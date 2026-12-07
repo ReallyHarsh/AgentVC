@@ -5,7 +5,7 @@ from __future__ import annotations
 import posixpath
 from typing import Any
 
-from server.services import event_service, lease_service, project_service
+from server.services import event_service, lease_service, notice_service, project_service
 from server.services.claim_service import normalize_paths
 from server.services.common import Caller, Invalid, ServiceContext, new_id
 from server.services.paths import overlaps
@@ -42,7 +42,8 @@ def contract_dict(contract: Contract) -> dict[str, Any]:
             "created_at": contract.created_at}
 
 
-def get_ledger(ctx: ServiceContext, project_id: str, events_limit: int = 50) -> dict[str, Any]:
+def get_ledger(ctx: ServiceContext, project_id: str, events_limit: int = 50,
+               caller: Caller | None = None) -> dict[str, Any]:
     with ctx.storage.write() as uow:  # write: the lease sweep keeps the snapshot honest
         project = project_service.get_project(uow, project_id)
         lease_service.sweep(uow, project_id, ctx.now())
@@ -61,6 +62,7 @@ def get_ledger(ctx: ServiceContext, project_id: str, events_limit: int = 50) -> 
             "contracts": contracts,
             "decisions": decisions,
             "recent_events": events,
+            "unread_notices": notice_service.unread_summary(uow, caller.agent_id if caller else None),
         }
 
 

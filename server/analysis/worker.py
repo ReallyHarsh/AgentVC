@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import logging
+import posixpath
 import queue
 import threading
 import time
@@ -12,6 +14,8 @@ from server.analysis import blast_radius, forecast, honesty
 from server.gitmirror import GitError, GitMirror
 from server.services import contract_service
 from server.services.common import ServiceContext
+from server.services.paths import is_dir_prefix, overlaps
+from server.storage.interfaces import ClaimPath
 
 log = logging.getLogger("avcs.worker")
 
@@ -55,6 +59,8 @@ class AnalysisRunner:
             if job == "honesty":
                 self._sync(project)
                 return honesty.score_claim(self.ctx, self.mirror, project.id, kw["claim_id"])
+            if job == "deps":
+                return self._deps(project, kw["claim_id"])
             if job == "refresh":
                 self._sync(project, force=kw.get("force", False))
                 result = forecast.update(self.ctx, self.mirror, project.id, throttle=self.throttle)
@@ -78,6 +84,82 @@ class AnalysisRunner:
             self.mirror, project.id, project.repo_url, contract.branch, project.default_branch,
             contract.target, contract.kind)
         return contract_service.apply_blast(self.ctx, contract_id, files, ref, method, error)
+
+    def _deps(self, project, claim_id: str) -> list[str]:
+        """Best-effort: attach implicit `shared` paths for local Python imports of an exclusive claim."""
+        with self.ctx.storage.read() as uow:
+            claim = uow.claims.get(claim_id)
+        if claim is None or claim.status != "active":
+            return []
+        if not self._sync(project) or not self.mirror.exists(project.id):
+            return []
+        ref = None
+        if claim.branch and self.mirror.has_branch(project.id, claim.branch):
+            ref = f"refs/heads/{claim.branch}"
+        elif self.mirror.has_branch(project.id, project.default_branch):
+            ref = f"refs/heads/{project.default_branch}"
+        if ref is None:
+            return []
+        repo_files = set(self.mirror.list_files(project.id, ref))
+        py_claimed = [
+            cp.path for cp in claim.paths
+            if cp.mode == "exclusive" and cp.path.endswith(".py") and cp.path in repo_files
+        ]
+        if not py_claimed:
+            return []
+        imported_files: set[str] = set()
+        for src_path in py_claimed:
+            source = self.mirror.read_blob(project.id, ref, src_path)
+            if source is None:
+                continue
+            imported_files |= _resolve_local_imports(source, src_path, repo_files)
+        if not imported_files:
+            return []
+        with self.ctx.storage.write() as uow:
+            current = uow.claims.get(claim_id)
+            if current is None or current.status != "active":
+                return []
+            existing_paths = [cp.path for cp in current.paths]
+            added = sorted(f for f in imported_files if not any(overlaps(e, f) for e in existing_paths))
+            if not added:
+                return []
+            updated_paths = list(current.paths) + [ClaimPath(p, "inferred_shared") for p in added]
+            updated_paths.sort(key=lambda cp: cp.path)
+            uow.claims.set_paths(current.id, updated_paths)
+            return added
+
+
+def _resolve_local_imports(source: str, src_path: str, repo_files: set[str]) -> set[str]:
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+    pkg_parts = posixpath.dirname(src_path).split("/") if "/" in src_path else []
+    candidates: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                candidates.add(alias.name.replace(".", "/"))
+        elif isinstance(node, ast.ImportFrom):
+            mod = (node.module or "").replace(".", "/")
+            if node.level > 0:
+                base = pkg_parts[: len(pkg_parts) - (node.level - 1)] if node.level - 1 <= len(pkg_parts) else []
+                prefix = "/".join([*base, mod]) if mod else "/".join(base)
+                if prefix:
+                    candidates.add(prefix)
+                for alias in node.names:
+                    sub = f"{prefix}/{alias.name}" if prefix else alias.name
+                    candidates.add(sub)
+            elif mod:
+                candidates.add(mod)
+                for alias in node.names:
+                    candidates.add(f"{mod}/{alias.name}")
+    resolved: set[str] = set()
+    for mod_path in candidates:
+        for option in (f"{mod_path}.py", f"{mod_path}/__init__.py"):
+            if option in repo_files and not is_dir_prefix(option) and option != src_path:
+                resolved.add(option)
+    return resolved
 
 
 class AnalysisWorker(AnalysisRunner):

@@ -51,7 +51,7 @@ def _claim_in_process(db_path: str, caller_fields: dict) -> str:
     storage = SqliteStorage(db_path)
     ctx = ServiceContext(storage=storage, settings=Settings(start_worker=False))
     caller = Caller(**caller_fields)
-    return claim_service.claim(ctx, caller, ClaimInput(paths=["src/"], intent="race",
+    return claim_service.claim(ctx, caller, ClaimInput(paths=["src/sub/"], intent="race",
                                                        branch=caller.label))["status"]
 
 

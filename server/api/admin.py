@@ -1,12 +1,15 @@
-"""Forecast route and project listing (used by the dashboard)."""
+"""Forecast, project listing, policy sync and manual analysis sync routes."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
-from server.analysis import forecast
+from server.analysis import forecast, honesty
 from server.api.deps import current_human, get_ctx
-from server.services.common import Caller, ServiceContext
+from server.gitmirror import GitError
+from server.models.api import PolicySyncRequest
+from server.services import project_service
+from server.services.common import Caller, Forbidden, ServiceContext
 
 router = APIRouter(tags=["analysis"])
 
@@ -21,3 +24,43 @@ def get_forecast(project: str = Query(min_length=1, max_length=64), _: Caller = 
 def list_projects(_: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
     with ctx.storage.read() as uow:
         return [{"id": p.id, "repo_url": p.repo_url, "default_branch": p.default_branch} for p in uow.projects.list()]
+
+
+@router.put("/projects/{project_id}/policies", tags=["admin"])
+def put_policies(project_id: str, body: PolicySyncRequest, _: Caller = Depends(current_human),
+                 ctx: ServiceContext = Depends(get_ctx)):
+    """Sync project policies (require_claim, protected, limits) from .avcs/config.yml."""
+    return project_service.update_policies(ctx, project_id, body.model_dump(exclude_none=True))
+
+
+@router.post("/admin/sync", tags=["admin"])
+def admin_sync(request: Request, project: str | None = Query(default=None, max_length=64),
+               caller: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: immediately fetch project mirror(s) and recompute merge forecasts and honesty scores."""
+    if not caller.is_admin:
+        raise Forbidden("sync requires an admin")
+    mirror = request.app.state.mirror
+    with ctx.storage.read() as uow:
+        projects = [project_service.get_project(uow, project)] if project else uow.projects.list()
+    synced: list[dict] = []
+    for p in projects:
+        mirror_ok = False
+        mirror_err = None
+        try:
+            mirror_ok = mirror.sync(p.id, p.repo_url, force=True)
+        except (GitError, OSError) as exc:
+            mirror_err = str(exc)[:300]
+            mirror_ok = mirror.exists(p.id)
+        pairs = forecast.update(ctx, mirror, p.id, throttle=None) if mirror_ok else []
+        honesty_count = 0
+        if mirror_ok:
+            for branch in forecast.forecast_branches(ctx, p.id):
+                honesty_count += len(honesty.score_branch(ctx, mirror, p.id, branch))
+        synced.append({
+            "project": p.id,
+            "mirror_synced": mirror_ok,
+            "error": mirror_err,
+            "forecast_pairs": len(pairs),
+            "honesty_claims": honesty_count,
+        })
+    return {"ok": True, "projects": synced}

@@ -207,16 +207,16 @@ class SqliteContracts(_Base, ContractRepo):
     def _row(r) -> Contract:
         return Contract(r["id"], r["project_id"], r["claim_id"], r["agent_id"], r["target"], r["kind"],
                         r["before_text"], r["after_text"], r["status"], _loads(r["blast_json"]),
-                        r["created_at"], r["branch"])
+                        r["created_at"], r["branch"], r["new_symbol"])
 
     def add(self, contract: Contract) -> None:
         self.c.execute(
             "INSERT INTO contracts (id, project_id, claim_id, agent_id, target, kind, before_text,"
-            " after_text, status, blast_json, created_at, branch) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            " after_text, status, blast_json, created_at, branch, new_symbol) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (contract.id, contract.project_id, contract.claim_id, contract.agent_id, contract.target,
              contract.kind, contract.before_text, contract.after_text, contract.status,
              None if contract.blast is None else _dumps(contract.blast), contract.created_at,
-             contract.branch),
+             contract.branch, contract.new_symbol),
         )
 
     def get(self, contract_id: str) -> Contract | None:

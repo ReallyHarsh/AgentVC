@@ -62,13 +62,22 @@ class GitMirror:
         env.pop("GIT_WORK_TREE", None)
         return env
 
-    def run(self, project_id: str, *args: str, timeout: float = 60.0,
+    def run(self, project_id: str, *args: str, timeout: float = 10.0,
             check: bool = True) -> subprocess.CompletedProcess:
         cmd = ["git", *_SAFE_CONFIG, "--git-dir", str(self.path(project_id)), *args]
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=timeout, env=self._env())
         if check and proc.returncode != 0:
             raise GitError(f"git {' '.join(args[:3])} failed: {proc.stderr.strip()[:500]}")
+        return proc
+
+    def run_bytes(self, project_id: str, *args: str, timeout: float = 10.0,
+                  check: bool = True) -> subprocess.CompletedProcess:
+        cmd = ["git", *_SAFE_CONFIG, "--git-dir", str(self.path(project_id)), *args]
+        proc = subprocess.run(cmd, capture_output=True, text=False, timeout=timeout, env=self._env())
+        if check and proc.returncode != 0:
+            err = (proc.stderr or b"").decode("utf-8", errors="replace").strip()[:500]
+            raise GitError(f"git {' '.join(args[:3])} failed: {err}")
         return proc
 
     def exists(self, project_id: str) -> bool:
@@ -112,7 +121,11 @@ class GitMirror:
         return proc.stdout.strip() or None if proc.returncode == 0 else None
 
     def changed_files(self, project_id: str, base: str, head: str) -> list[str]:
-        out = self.run(project_id, "diff", "--name-only", "--no-renames", base, head).stdout
+        out = self.run(project_id, "diff", "--name-only", "--no-renames", base, head, "--").stdout
+        return sorted({line.strip() for line in out.splitlines() if line.strip()})
+
+    def changed_files_three_dot(self, project_id: str, base: str, head: str) -> list[str]:
+        out = self.run(project_id, "diff", "--name-only", "--no-renames", f"{base}...{head}", "--").stdout
         return sorted({line.strip() for line in out.splitlines() if line.strip()})
 
     def list_files(self, project_id: str, ref: str) -> list[str]:

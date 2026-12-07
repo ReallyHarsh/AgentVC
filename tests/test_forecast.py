@@ -99,3 +99,32 @@ def test_brief_is_rule_based_and_relevant(world):
     assert "Tokens are JWT" in text
     quiet = ledger_service.get_brief(world.ctx, b, world.project, "", ["lib/other.py"])
     assert "Overlapping claims: none" in quiet
+
+
+def test_honesty_after_merging_main_uses_three_dot_diff(setup):
+    from tests.fixtures.gitrepo import commit_all, git, write
+
+    world, repos, mirror = setup
+    a = world.agent("asha")
+    base_sha = git(repos.work, "rev-parse", "HEAD")
+    cid = claim_service.claim(
+        world.ctx, a, ClaimInput(paths=["app/tasks.py"], intent="Tasks", branch="feat-rebase", base_sha=base_sha)
+    )["claim_id"]
+
+    # Advance main with an unrelated file and merge main into feat-rebase.
+    git(repos.work, "checkout", "-q", "main")
+    write(repos.work, "app/unrelated.py", "# changed on main\n")
+    commit_all(repos.work, "main advance")
+    git(repos.work, "push", "-q", "origin", "main")
+
+    git(repos.work, "checkout", "-q", "-b", "feat-rebase", base_sha)
+    git(repos.work, "merge", "-q", "--no-edit", "main")
+    write(repos.work, "app/tasks.py", "# ben task change\n")
+    commit_all(repos.work, "feat edit")
+    git(repos.work, "push", "-q", "origin", "feat-rebase")
+
+    sync(world, repos, mirror)
+    res = honesty.score_claim(world.ctx, mirror, world.project, cid)
+    assert res["precision"] == 1.0
+    assert res["undeclared"] == []
+    assert res["touched"] == ["app/tasks.py"]

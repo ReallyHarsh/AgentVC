@@ -3,6 +3,8 @@ project: {project}
 default_branch: {default_branch}
 lease_seconds: 1800
 require_claim: false          # true makes unclaimed edits a verify violation
+max_exclusive_files: 25
+disallow_top_level_dir_exclusive: true
 protected:
   - package-lock.json
   - poetry.lock

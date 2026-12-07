@@ -6,6 +6,7 @@ globs into concrete files or directory prefixes before anything is sent to the s
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -80,6 +81,49 @@ def save_credentials(server_url: str, token: str) -> Path:
     except OSError:
         pass
     return path
+
+
+def session_path(root: Path) -> Path:
+    return root / ".avcs" / "session.json"
+
+
+def session_cache_key(server_url: str, project: str, tool: str, label: str | None, token: str | None) -> str:
+    token_tag = hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:12]
+    return f"{server_url.rstrip('/')}|{project}|{tool}|{label or ''}|{token_tag}"
+
+
+def load_cached_agent_id(root: Path, key: str) -> str | None:
+    path = session_path(root)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            val = data.get(key)
+            return val if isinstance(val, str) and val else None
+    except ValueError:
+        return None
+    return None
+
+
+def save_cached_agent_id(root: Path, key: str, agent_id: str | None) -> None:
+    avcs_dir = root / ".avcs"
+    if not avcs_dir.is_dir():
+        return
+    path = session_path(root)
+    data: dict[str, str] = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = {k: v for k, v in loaded.items() if isinstance(v, str)}
+        except ValueError:
+            data = {}
+    if agent_id is None:
+        data.pop(key, None)
+    else:
+        data[key] = agent_id
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def current_branch(root: Path) -> str | None:

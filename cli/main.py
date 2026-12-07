@@ -5,11 +5,15 @@ Exit codes: 0 ok/granted, 1 verify violation or error, 3 contested, 4 needs appr
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Optional
 
+import httpx
 import typer
 
 from cli import init as init_mod
@@ -22,7 +26,11 @@ from cli.workspace import (
 app = typer.Typer(help="AgentVCS: claim files before editing, see who holds what.", no_args_is_help=True,
                   add_completion=False)
 hooks_app = typer.Typer(help="Install or remove AgentVCS Git hooks.", no_args_is_help=True)
+config_app = typer.Typer(help="Manage workspace configuration.", no_args_is_help=True)
+webhook_app = typer.Typer(help="Simulate GitHub webhooks locally.", no_args_is_help=True)
 app.add_typer(hooks_app, name="hooks")
+app.add_typer(config_app, name="config")
+app.add_typer(webhook_app, name="webhook")
 
 EXIT_CONTESTED = 3
 EXIT_NEEDS_APPROVAL = 4
@@ -71,6 +79,20 @@ def _holder(h: dict) -> str:
     return f"{who.get('human')} ({who.get('tool')})"
 
 
+def _print_unread(notices: list[dict[str, Any]]) -> None:
+    if not notices:
+        return
+    typer.secho(f"NOTICE: {len(notices)} unread notice(s) — run `avcs inbox`:", fg=typer.colors.YELLOW, err=True)
+    for n in notices[:5]:
+        typer.secho(f"  [{n.get('kind', 'info')}] {n.get('summary', '')}", fg=typer.colors.YELLOW, err=True)
+
+
+def _policy_payload(config: dict[str, Any]) -> dict[str, Any]:
+    keys = ("require_claim", "protected", "max_exclusive_paths", "max_exclusive_files",
+            "disallow_top_level_dir_exclusive", "lease_seconds")
+    return {k: config[k] for k in keys if k in config}
+
+
 @app.command()
 def init(
     server: str = typer.Option(..., "--server", help="AgentVCS server URL"),
@@ -80,6 +102,7 @@ def init(
     no_hooks: bool = typer.Option(False, "--no-hooks", help="Do not install Git hooks"),
     pre_commit: bool = typer.Option(False, "--pre-commit", help="Also install the pre-commit hook"),
     ci_workflow: bool = typer.Option(False, "--ci-workflow", help="Write .github/workflows/agentvcs.yml"),
+    sync: bool = typer.Option(False, "--sync", help="Push .avcs/config.yml policies to the server"),
     force: bool = typer.Option(False, "--force", help="Overwrite config and foreign hooks"),
 ):
     """Write .avcs/config.yml, the protocol into AGENTS.md and CLAUDE.md, and the Git hooks."""
@@ -89,6 +112,12 @@ def init(
                     not no_hooks, pre_commit, force, ci_workflow)
     for action in actions:
         typer.echo(f"- {action}")
+    if sync:
+        ws_after = load_workspace(ws.root)
+        if not ws_after.token:
+            _fail("Cannot --sync without a token: run `avcs login` or set AVCS_TOKEN.")
+        res = _call(AvcsClient.from_workspace(ws_after).put_policies, _policy_payload(ws_after.config))
+        typer.echo(f"- synced policies for {res['project']} (protected={len(res['protected'])})")
     typer.echo("Next: ask an admin to register the project on the server, then run `avcs login`.")
 
 
@@ -160,6 +189,7 @@ def claim(
             typer.echo(f"  warning {w['kind']}: {w['path']}")
         if result.get("suggestion"):
             typer.echo(f"  {result['suggestion']}")
+        _print_unread(result.get("unread_notices") or [])
     if result["status"] == "contested":
         raise typer.Exit(EXIT_CONTESTED)
     if result["status"] == "needs_approval":
@@ -206,16 +236,18 @@ def inbox(peek: bool = typer.Option(False, "--peek", help="Do not mark notices a
 
 @app.command()
 def declare(
-    target: str = typer.Argument(..., help="Symbol (module.func) or path"),
+    old_symbol: str = typer.Argument(..., help="Existing (pre-change) symbol (module.func) or path"),
     kind: str = typer.Option("signature", "--kind", help="signature|route|schema|config|other"),
     before: str = typer.Option("", "--before"),
     after: str = typer.Option("", "--after"),
+    new_symbol: Optional[str] = typer.Option(None, "--new-symbol", help="New symbol name if renamed"),
     claim_id: Optional[str] = typer.Option(None, "--claim"),
 ):
     """Declare an interface change so affected agents are notified."""
     ws, client = _client()
-    result = _call(client.declare, target, kind, before, after, claim_id, ws.branch())
+    result = _call(client.declare, old_symbol, kind, before, after, claim_id, ws.branch(), new_symbol)
     typer.echo(f"declared contract {result['id']} ({result['status']}); blast radius is computed in the background")
+    _print_unread(result.get("unread_notices") or [])
 
 
 @app.command()
@@ -271,7 +303,7 @@ def verify(
                 if not base:
                     soft_fail("could not determine --base")
             batches = {branch or ws.branch(): set(changed_files(ws.root, base, head))}
-        results = [client.verify(br, sorted(files), ci) for br, files in batches.items() if files]
+        results = [client.verify(br, sorted(files), ci, use_agent=not ci) for br, files in batches.items() if files]
     except typer.Exit:
         raise
     except Unreachable as exc:
@@ -289,6 +321,7 @@ def verify(
         _out(results, True)
     else:
         for r in results:
+            _print_unread(r.get("unread_notices") or [])
             for w in r["warnings"]:
                 typer.secho(f"warning: {w['message']}", fg=typer.colors.YELLOW, err=True)
             for v in r["violations"]:
@@ -312,6 +345,81 @@ def hooks_uninstall():
     ws = load_workspace()
     for action in _call(init_mod.uninstall_hooks, ws.root) or ["no AgentVCS hooks found"]:
         typer.echo(f"- {action}")
+
+
+@config_app.command("push")
+def config_push():
+    """Push .avcs/config.yml policies to the server."""
+    ws, client = _client()
+    res = _call(client.put_policies, _policy_payload(ws.config))
+    typer.echo(f"Synced policies for {res['project']}: require_claim={res['require_claim']}, "
+               f"protected={res['protected']}, max_exclusive_paths={res['max_exclusive_paths']}")
+
+
+@webhook_app.command("simulate")
+def webhook_simulate(
+    event: str = typer.Option(..., "--event", help="push | merge | delete"),
+    branch: str = typer.Option(..., "--branch", help="Branch name"),
+    secret: Optional[str] = typer.Option(None, "--secret", help="Defaults to AVCS_WEBHOOK_SECRET"),
+    repo_url: Optional[str] = typer.Option(None, "--repo-url", help="Defaults to git origin URL"),
+    pr_number: int = typer.Option(1, "--pr-number"),
+):
+    """Send a signed synthetic GitHub webhook to /webhooks/github for offline testing."""
+    ws = load_workspace()
+    if not ws.server_url:
+        _fail("No server configured: run `avcs init` or set AVCS_SERVER_URL.")
+    wh_secret = secret or os.environ.get("AVCS_WEBHOOK_SECRET", "")
+    if not wh_secret:
+        _fail("Webhook secret required (--secret or AVCS_WEBHOOK_SECRET).")
+    origin = repo_url or git(ws.root, "remote", "get-url", "origin", check=False)
+    if not origin:
+        _fail("Repository URL required (--repo-url or git origin remote).")
+    repo_meta = {"clone_url": origin, "html_url": origin}
+    evt = event.strip().lower()
+    if evt == "push":
+        sha = git(ws.root, "rev-parse", "HEAD", check=False) or ("0" * 40)
+        gh_event = "push"
+        payload: dict[str, Any] = {"ref": f"refs/heads/{branch}", "after": sha, "deleted": False,
+                                   "repository": repo_meta}
+    elif evt == "merge":
+        gh_event = "pull_request"
+        payload = {"action": "closed", "pull_request": {"merged": True, "number": pr_number,
+                                                        "head": {"ref": branch}}, "repository": repo_meta}
+    elif evt == "delete":
+        gh_event = "delete"
+        payload = {"ref_type": "branch", "ref": branch, "repository": repo_meta}
+    else:
+        _fail("event must be one of: push, merge, delete")
+        return
+    body = json.dumps(payload).encode("utf-8")
+    sig = "sha256=" + hmac.new(wh_secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    try:
+        resp = httpx.post(f"{ws.server_url}/webhooks/github", content=body, timeout=15.0,
+                          headers={"X-GitHub-Event": gh_event, "X-Hub-Signature-256": sig,
+                                   "Content-Type": "application/json"})
+    except httpx.TransportError as exc:
+        _fail(f"AgentVCS server unreachable: {exc}")
+        return
+    if resp.status_code >= 400:
+        _fail(f"Webhook failed ({resp.status_code}): {resp.text}")
+    typer.echo(resp.text)
+
+
+@app.command("bootstrap")
+def bootstrap_cmd(
+    db_path: Optional[Path] = typer.Option(None, "--db-path", help="Defaults to AVCS_DB_PATH or data/avcs.db"),
+    project: str = typer.Option("demo", "--project"),
+    repo_url: Optional[str] = typer.Option(None, "--repo-url"),
+    default_branch: str = typer.Option("main", "--default-branch"),
+):
+    """Create demo humans (asha, ben, cara, admin) and a project in the local server DB."""
+    from server.bootstrap import bootstrap_db
+
+    target_db = db_path or Path(os.environ.get("AVCS_DB_PATH", "data/avcs.db"))
+    tokens = bootstrap_db(target_db, project, repo_url, default_branch)
+    typer.echo(f"Bootstrapped project {project!r} in {target_db}")
+    for name, token in tokens.items():
+        typer.echo(f"{name}: {token}")
 
 
 if __name__ == "__main__":

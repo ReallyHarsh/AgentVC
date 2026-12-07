@@ -15,8 +15,9 @@ router = APIRouter(tags=["contracts"])
 @router.post("/contracts")
 def declare(body: ContractRequest, caller: Caller = Depends(current_agent),
             ctx: ServiceContext = Depends(get_ctx)):
+    assert body.target is not None
     return contract_service.declare(ctx, caller, body.target, body.kind, body.before, body.after,
-                                    claim_id=body.claim_id, branch=body.branch)
+                                    claim_id=body.claim_id, branch=body.branch, new_symbol=body.new_symbol)
 
 
 @router.get("/contracts/{contract_id}")

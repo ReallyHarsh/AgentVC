@@ -40,6 +40,7 @@ class ContractSnapshot(_Payload):
     kind: str
     before: str | None = None
     after: str | None = None
+    new_symbol: str | None = None
     status: str
     branch: str | None = None
 
@@ -64,6 +65,7 @@ class ClaimRenewedP(_Payload):
 
 class ClaimContestedP(_Payload):
     attempt_id: str
+    claim_id: str | None = None
     agent_id: str
     human: str
     tool: str

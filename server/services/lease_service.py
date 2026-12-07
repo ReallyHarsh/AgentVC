@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from server.services import event_service
+from server.services import event_service, notice_service
 from server.services.common import Caller, Forbidden, NotFound, ServiceContext, add_seconds
 from server.storage.interfaces import Claim, UnitOfWork
 
@@ -55,7 +55,10 @@ def heartbeat(ctx: ServiceContext, caller: Caller, claim_id: str) -> dict:
         sweep(uow, claim.project_id, now)
         claim = uow.claims.get(claim_id)
         assert claim is not None
+        unread = notice_service.unread_summary(uow, caller.agent_id)
         if claim.status != "active":
-            return {"ok": False, "status": claim.status, "lease_expires_at": claim.lease_expires_at}
+            return {"ok": False, "status": claim.status, "lease_expires_at": claim.lease_expires_at,
+                    "unread_notices": unread}
         _renew(uow, claim, now, force_event=True)
-        return {"ok": True, "status": claim.status, "lease_expires_at": claim.lease_expires_at}
+        return {"ok": True, "status": claim.status, "lease_expires_at": claim.lease_expires_at,
+                "unread_notices": unread}

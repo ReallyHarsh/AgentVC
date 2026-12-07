@@ -39,6 +39,7 @@ def test_init_login_claim_check_release_status(cli_env, monkeypatch):
     workflow = (repos.work / ".github" / "workflows" / "agentvcs.yml").read_text(encoding="utf-8")
     assert f"project: {world.project}" in workflow and "fetch-depth: 0" in workflow
     assert (repos.work / ".avcs" / "config.yml").exists()
+    assert ".avcs/session.json" in (repos.work / ".gitignore").read_text(encoding="utf-8")
     for f in ("AGENTS.md", "CLAUDE.md"):
         assert "AgentVCS protocol (mandatory)" in (repos.work / f).read_text(encoding="utf-8")
     assert json.loads((repos.work / ".mcp.json").read_text())["mcpServers"]["agentvcs"]["command"] == "avcs-mcp"
@@ -59,6 +60,7 @@ def test_init_login_claim_check_release_status(cli_env, monkeypatch):
     result = json.loads(r.output)
     assert result["status"] == "granted"
     assert [p["path"] for p in result["paths"]] == ["app/auth.py"]
+    assert (repos.work / ".avcs" / "session.json").exists()
     with world.storage.read() as uow:
         c = uow.claims.get(result["claim_id"])
         agent = uow.agents.get(c.agent_id)
@@ -74,9 +76,12 @@ def test_init_login_claim_check_release_status(cli_env, monkeypatch):
     r = run("check", "app/")
     assert "NOT allowed" in r.output
     r = run("claim", "app/", "-i", "everything")
-    assert r.exit_code == 3  # directory prefix overlaps app/auth.py
+    assert r.exit_code == 1  # broad top-level exclusive claim rejected by anti-squatting guardrail
     r = run("claim", "db/schema.sql", "-i", "migration")
     assert r.exit_code == 4
+
+    r = run("config", "push")
+    assert r.exit_code == 0 and "Synced policies" in r.output
 
     monkeypatch.delenv("AVCS_TOKEN")
     monkeypatch.setenv("AVCS_TOOL", "codex")
@@ -107,3 +112,23 @@ def test_missing_configuration_is_reported(tmp_path, monkeypatch):
     monkeypatch.setenv("AVCS_HOME", str(tmp_path / "home"))
     r = run("status")
     assert r.exit_code == 1 and "No server configured" in r.output
+
+
+def test_webhook_simulate_and_bootstrap(cli_env, monkeypatch):
+    world, live, repos = cli_env
+    from server.services import project_service
+
+    project_service.upsert_project(world.ctx, world.project, repo_url=str(repos.origin))
+    run("init", "--server", live.url, "--project", world.project)
+    run("login", "--token", world.tokens["asha"])
+    cid = json.loads(run("claim", "app/auth.py", "-i", "auth", "--json").output)["claim_id"]
+
+    monkeypatch.setenv("AVCS_WEBHOOK_SECRET", "test-secret")
+    sim = run("webhook", "simulate", "--event", "merge", "--branch", "feat-auth")
+    assert sim.exit_code == 0, sim.output
+    with world.storage.read() as uow:
+        assert uow.claims.get(cid).status == "done"
+
+    boot_db = repos.work.parent / "boot.db"
+    b = run("bootstrap", "--db-path", str(boot_db), "--project", "demo2")
+    assert b.exit_code == 0 and "admin:" in b.output

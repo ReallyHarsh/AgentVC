@@ -8,7 +8,8 @@ from server.services import agent_service, auth_service
 from server.services.common import Caller, Forbidden, Invalid, ServiceContext
 
 COOKIE_NAME = "avcs_token"
-AGENT_HEADER = "X-AVCS-Agent"
+AGENT_HEADER = "X-Agent-Id"
+AGENT_HEADER_ALIAS = "X-AVCS-Agent"
 CSRF_HEADER = "X-AVCS-CSRF"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -39,25 +40,34 @@ def current_human(
     return auth_service.authenticate(ctx, token)
 
 
+def _agent_header(x_agent_id: str | None, x_avcs_agent: str | None) -> str | None:
+    raw = x_agent_id or x_avcs_agent
+    return raw.strip() if raw and raw.strip() else None
+
+
 def current_agent(
     caller: Caller = Depends(current_human),
     ctx: ServiceContext = Depends(get_ctx),
+    x_agent_id: str | None = Header(default=None),
     x_avcs_agent: str | None = Header(default=None),
 ) -> Caller:
     """An agent-scoped call. Resolving the agent is also the lease heartbeat."""
-    if not x_avcs_agent:
+    agent_id = _agent_header(x_agent_id, x_avcs_agent)
+    if not agent_id:
         raise Invalid(f"this endpoint needs the {AGENT_HEADER} header from POST /agents/session")
-    return agent_service.resolve_agent(ctx, caller, x_avcs_agent.strip())
+    return agent_service.resolve_agent(ctx, caller, agent_id)
 
 
 def optional_agent(
     caller: Caller = Depends(current_human),
     ctx: ServiceContext = Depends(get_ctx),
+    x_agent_id: str | None = Header(default=None),
     x_avcs_agent: str | None = Header(default=None),
 ) -> Caller:
-    if not x_avcs_agent:
+    agent_id = _agent_header(x_agent_id, x_avcs_agent)
+    if not agent_id:
         return caller
-    return agent_service.resolve_agent(ctx, caller, x_avcs_agent.strip())
+    return agent_service.resolve_agent(ctx, caller, agent_id)
 
 
 def project_for(caller: Caller, project: str | None) -> str:

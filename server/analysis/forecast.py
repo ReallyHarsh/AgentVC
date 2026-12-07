@@ -21,18 +21,18 @@ def predict(mirror: GitMirror, project_id: str, a: str, b: str) -> tuple[str, li
         if not (mirror.has_branch(project_id, a) and mirror.has_branch(project_id, b)):
             return "unknown", []
         ra, rb = f"refs/heads/{a}", f"refs/heads/{b}"
-        proc = mirror.run(project_id, "merge-tree", "--write-tree", "--name-only", "--no-messages", ra, rb,
-                          check=False)
+        proc = mirror.run_bytes(
+            project_id, "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--", ra, rb,
+            check=False,
+        )
         if proc.returncode == 1:
-            lines = proc.stdout.splitlines()[1:]
-            files = []
-            for line in lines:
-                if not line.strip():
-                    break
-                files.append(line.strip())
+            segment = (proc.stdout or b"").split(b"\x00\x00", 1)[0]
+            parts = segment.split(b"\x00")[1:]
+            files = [p.decode("utf-8", errors="replace").strip() for p in parts if p.strip()]
             return "conflict", sorted(set(files))
         if proc.returncode != 0:
-            log.warning("merge-tree %s %s failed: %s", a, b, proc.stderr.strip()[:300])
+            err = (proc.stderr or b"").decode("utf-8", errors="replace").strip()[:300]
+            log.warning("merge-tree %s %s failed: %s", a, b, err)
             return "unknown", []
         base = mirror.merge_base(project_id, ra, rb)
         if not base:
