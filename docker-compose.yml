@@ -1,0 +1,26 @@
+services:
+  avcs-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: avcs-server
+    restart: unless-stopped
+    ports:
+      - "${AVCS_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AVCS_DB_PATH: /data/avcs.db
+      AVCS_MIRROR_DIR: /data/mirror
+    volumes:
+      - avcs-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  avcs-data:
