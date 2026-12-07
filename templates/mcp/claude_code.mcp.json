@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "agentvcs": {
+      "type": "stdio",
+      "command": "avcs-mcp",
+      "args": [],
+      "env": {"AVCS_TOOL": "claude_code"}
+    }
+  }
+}

@@ -1,0 +1,14 @@
+# One service; the SQLite database and repository mirrors live on the `avcs-data` volume.
+services:
+  agentvcs:
+    build: .
+    image: agentvcs:latest
+    env_file: .env            # copy .env.example to .env first
+    ports:
+      - "8000:8000"
+    volumes:
+      - avcs-data:/data
+    restart: unless-stopped
+
+volumes:
+  avcs-data:

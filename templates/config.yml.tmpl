@@ -1,0 +1,10 @@
+server_url: {server_url}
+project: {project}
+default_branch: {default_branch}
+lease_seconds: 1800
+require_claim: false          # true makes unclaimed edits a verify violation
+protected:
+  - package-lock.json
+  - poetry.lock
+  - db/schema.sql
+  - .github/workflows/

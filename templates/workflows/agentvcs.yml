@@ -1,0 +1,17 @@
+# Copy to .github/workflows/agentvcs.yml in the target repository.
+# Needs: repository variable AVCS_SERVER_URL and secret AVCS_TOKEN (a CI identity's token).
+name: AgentVCS
+on:
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # verify diffs base...head, so full history is needed
+      - uses: ReallyHarsh/AgentVC/action@main
+        with:
+          server-url: ${{ vars.AVCS_SERVER_URL }}
+          token: ${{ secrets.AVCS_TOKEN }}
+          project: {project}

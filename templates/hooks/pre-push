@@ -1,0 +1,12 @@
+#!/bin/sh
+# AgentVCS pre-push hook (installed by `avcs hooks install`).
+# Fails soft: if the AgentVCS server is unreachable this prints a warning and allows the push.
+AVCS="{avcs_bin}"
+if [ ! -x "$AVCS" ] && ! command -v "$AVCS" >/dev/null 2>&1; then
+  AVCS=avcs
+fi
+if ! command -v "$AVCS" >/dev/null 2>&1 && [ ! -x "$AVCS" ]; then
+  echo "avcs: CLI not found; skipping AgentVCS verify" >&2
+  exit 0
+fi
+exec "$AVCS" verify --hook pre-push

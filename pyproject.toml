@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentvcs"
+version = "0.1.0"
+description = "Air-traffic control for AI coding agents: a shared claims ledger on top of Git."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "jinja2>=3.1",
+    "pydantic>=2.7",
+    "typer>=0.12",
+    "httpx>=0.27",
+    "mcp>=2.0,<3",
+    "pathspec>=0.12",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+avcs = "cli.main:app"
+avcs-mcp = "avcs_mcp:main"
+avcs-server = "server.main:run"
+avcs-admin = "server.manage:app"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["server", "cli", "mcp/avcs_mcp.py", "templates", "web"]
+# mcp/avcs_mcp.py installs as the top-level module `avcs_mcp`; templates/ and web/ go to agentvcs_data/.
+sources = { "mcp" = "", "templates" = "agentvcs_data/templates", "web" = "agentvcs_data/web" }
+
+# Editable installs put the repo root and mcp/ on sys.path. The mcp/ folder has no
+# __init__.py on purpose so it never shadows the official `mcp` SDK package.
+[tool.hatch.build]
+dev-mode-dirs = [".", "mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

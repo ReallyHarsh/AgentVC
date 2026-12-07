@@ -1,0 +1,139 @@
+"""avcs-mcp: stdio MCP server exposing the AgentVCS ledger to coding agents.
+
+A thin shim over the REST API. It reads `.avcs/config.yml` (from AVCS_REPO or the current
+directory), the user's token (AVCS_TOKEN or ~/.avcs/credentials.json) and fills in the
+branch and base commit from the working tree.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from cli.client import ApiError, AvcsClient, Unreachable
+from cli.workspace import Workspace, WorkspaceError, expand_paths, load_workspace
+
+INSTRUCTIONS = (
+    "AgentVCS coordinates agents editing the same repository. Call get_ledger at task start, "
+    "claim files before editing (stop if the result is 'contested'), call "
+    "declare_interface_change before committing a changed signature/route/schema, check inbox "
+    "every few steps, and release with a summary when done."
+)
+
+server = MCPServer(name="agentvcs", instructions=INSTRUCTIONS)
+_state: dict[str, Any] = {}
+
+
+def _workspace() -> Workspace:
+    if "ws" not in _state:
+        _state["ws"] = load_workspace()
+    return _state["ws"]
+
+
+def _client() -> AvcsClient:
+    if "client" not in _state:
+        ws = _workspace()
+        missing = [name for name, value in (("server_url", ws.server_url), ("token", ws.token),
+                                            ("project", ws.project)) if not value]
+        if missing:
+            raise ToolError(f"AgentVCS is not configured ({', '.join(missing)} missing). Run `avcs init` "
+                               "and `avcs login`, or set AVCS_SERVER_URL / AVCS_TOKEN / AVCS_PROJECT.")
+        _state["client"] = AvcsClient.from_workspace(ws)
+    return _state["client"]
+
+
+def _call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except Unreachable as exc:
+        raise ToolError(f"{exc}. Tell your human; do not edit contested files meanwhile.") from exc
+    except ApiError as exc:
+        detail = exc.detail.get("detail", exc.detail) if isinstance(exc.detail, dict) else exc.detail
+        raise ToolError(f"AgentVCS refused the request ({exc.status}): {detail}") from exc
+    except WorkspaceError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _paths(paths: list[str]) -> list[str]:
+    return _call(expand_paths, paths, _workspace().root)
+
+
+@server.tool()
+def get_ledger(project: str | None = None) -> dict:
+    """Active claims, recent interface contracts, decisions and events. Call at the start of every task."""
+    client = _client()
+    if project and project != client.project:
+        raise ToolError(f"this MCP server is configured for project {client.project!r}")
+    return _call(client.ledger)
+
+
+@server.tool()
+def claim(paths: list[str], intent: str, task: str = "", mode: str = "exclusive") -> dict:
+    """Claim files or folders (`dir/`) before editing. mode: exclusive (editing) or shared (depending).
+    If status is 'contested', do NOT edit those paths: pick other work or ask your human."""
+    ws = _workspace()
+    return _call(_client().claim, _paths(paths), intent, task, mode, ws.branch(), ws.base_sha())
+
+
+@server.tool()
+def check(paths: list[str]) -> dict:
+    """Cheap 'may I touch this?' without claiming. Returns allowed and who holds what."""
+    return _call(_client().check, _paths(paths))
+
+
+@server.tool()
+def declare_interface_change(symbol_or_path: str, kind: str, before: str, after: str) -> dict:
+    """Declare a change to a function signature, API route, schema or config others may use,
+    BEFORE committing it. kind: signature | route | schema | config | other."""
+    return _call(_client().declare, symbol_or_path, kind, before, after, None, _workspace().branch())
+
+
+@server.tool()
+def inbox(mark_read: bool = True) -> list:
+    """Notices for you: interface changes affecting your files, overlaps, takeovers, approvals."""
+    return _call(_client().inbox, mark_read)
+
+
+@server.tool()
+def release(claim_id: str, summary: str) -> dict:
+    """Release a claim when finished, with a short handoff summary of what changed."""
+    return _call(_client().release, claim_id, summary)
+
+
+@server.tool()
+def log_decision(text: str) -> dict:
+    """Record a decision in the shared decision log."""
+    return _call(_client().decide, text)
+
+
+@server.tool()
+def get_brief(task: str, paths: list[str] | None = None) -> str:
+    """Situational brief for a task: overlapping and nearby claims, contracts, notices, decisions."""
+    return _call(_client().brief, task, _paths(paths) if paths else [])
+
+
+@server.prompt()
+def task_start(task: str, paths: str = "") -> str:
+    """Start a task with the AgentVCS protocol and a situational brief for the given paths."""
+    path_list = [p.strip() for p in paths.split(",") if p.strip()]
+    brief = get_brief(task, path_list)
+    return f"{INSTRUCTIONS}\n\n{brief}"
+
+
+@server.resource("avcs://ledger", name="ledger", mime_type="application/json")
+def ledger_resource() -> str:
+    """Current ledger snapshot as JSON."""
+    return json.dumps(_call(_client().ledger), indent=2)
+
+
+def main() -> None:
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    server.run("stdio")
+
+
+if __name__ == "__main__":
+    main()

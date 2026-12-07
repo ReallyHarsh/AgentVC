@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentVCS: {{ project or "no project" }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+  <script src="/static/reducer.js"></script>
+  <script src="/static/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<body>
+{% if not project %}
+  <div class="login"><h1>AgentVCS</h1><p>No projects yet. Register one with <code>avcs-admin add-project</code>.</p></div>
+{% else %}
+<div x-data="dashboard({{ project | tojson | forceescape }}, {{ is_admin | tojson | forceescape }})">
+  <header>
+    <h1>AgentVCS</h1>
+    <span class="tag">air-traffic control for AI coding agents</span>
+    <form method="get" action="/">
+      <select name="project" onchange="this.form.submit()">
+        {% for p in projects %}<option value="{{ p }}" {% if p == project %}selected{% endif %}>{{ p }}</option>{% endfor %}
+      </select>
+    </form>
+    <div class="right">
+      <span class="msg" x-text="message"></span>
+      <span><span class="dot" :class="connected && 'on'"></span> <span x-text="connected ? 'live' : 'reconnecting'"></span></span>
+      <span>{{ human }}{% if is_admin %} (admin){% endif %}</span>
+      <button @click="logout()">Sign out</button>
+    </div>
+  </header>
+
+  <div class="ticker">
+    <span class="label">WHAT JUST HAPPENED</span>
+    <span class="latest" x-text="state.ticker.length ? state.ticker[0].text : 'Waiting for agents...'"></span>
+  </div>
+
+  <main class="grid">
+    <section class="panel w5">
+      <h2>Claim board</h2>
+      <template x-if="!claimList.length"><p class="empty">No live claims.</p></template>
+      <template x-for="c in claimList" :key="c.id">
+        <div class="claim" :class="c.status" :style="`border-left-color: ${color(c.agent_id)}`">
+          <span class="lease" x-text="lease(c)"></span>
+          <div class="who"><span x-text="`${c.human} (${c.tool})`"></span>
+            <span class="pill forced" x-show="c.forced_by">FORCED</span>
+            <span class="pill pending" x-show="c.status === 'pending_approval'">NEEDS APPROVAL</span>
+            <span class="pill stale" x-show="c.status === 'stale'">STALE</span>
+          </div>
+          <div class="paths"><template x-for="p in c.paths" :key="p.path">
+            <span><span x-text="p.path"></span><span class="pill" :class="p.mode === 'shared' ? 'shared' : 'excl'" x-text="p.mode"></span> </span>
+          </template></div>
+          <div class="meta" x-text="`${c.intent}${c.branch ? '  |  ' + c.branch : ''}  |  ${c.id}`"></div>
+          <div x-show="isAdmin && live" style="margin-top:6px">
+            <button x-show="c.status === 'pending_approval'" @click="approve(c)">Approve</button>
+            <button class="danger" @click="release(c)">Release</button>
+          </div>
+        </div>
+      </template>
+    </section>
+
+    <section class="panel w4">
+      <h2>Conflict feed</h2>
+      <template x-if="!state.feed.length"><p class="empty">No conflicts yet.</p></template>
+      <template x-for="f in state.feed.slice(0, 40)" :key="f.seq">
+        <div class="feed-item" :class="f.level">
+          <span class="t" x-text="time(f.ts)"></span><span x-text="f.text"></span>
+          <button x-show="isAdmin && live && f.attempt_id && !f.forced" @click="force(f)" style="margin-left:8px">Force</button>
+          <span class="pill forced" x-show="f.forced">forced</span>
+        </div>
+      </template>
+    </section>
+
+    <section class="panel w3">
+      <h2>Repo heatmap</h2>
+      <template x-if="!heatmap.length"><p class="empty">Nothing claimed.</p></template>
+      <template x-for="r in heatmap" :key="r.path">
+        <div class="heat-row" :class="r.collision && 'collision'" :style="`padding-left: ${r.depth * 14}px`">
+          <template x-for="o in r.owners" :key="o.agent + o.mode"><span class="swatch" :style="`background:${o.color}`" :title="`${o.human} (${o.tool}) ${o.mode}`"></span></template>
+          <span x-text="r.path"></span>
+        </div>
+      </template>
+      <p class="note">Protected: {% for p in protected %}<span class="lock">{{ p }}</span> {% endfor %}</p>
+    </section>
+
+    <section class="panel w12">
+      <h2>Agents</h2>
+      <div class="agents">
+        <template x-if="!agentList.length"><p class="empty">No agents connected.</p></template>
+        <template x-for="a in agentList" :key="a.id">
+          <div class="agent" :style="`border-top-color: ${a.color}`">
+            <div class="name" x-text="a.human"></div>
+            <div class="small" x-text="`${a.tool}${a.label ? ' | ' + a.label : ''}`"></div>
+            <div class="score" x-text="a.score === null ? '-' : a.score + '%'"></div>
+            <div class="small">claim honesty (ledger accuracy)</div>
+            <div class="small" x-text="`${a.active} active claim(s) | seen ${ago(a.lastSeen)}`"></div>
+            <div class="small" x-show="a.unread" x-text="`${a.unread} unread notice(s)`"></div>
+            <div class="small" x-show="a.undeclared.length" x-text="`undeclared: ${a.undeclared.join(', ')}`"></div>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <section class="panel w5">
+      <h2>Merge forecast</h2>
+      <template x-if="forecastBranches.length < 2"><p class="empty">Needs two or more pushed branches with active claims.</p></template>
+      <table class="matrix" x-show="forecastBranches.length >= 2">
+        <tr><th></th><template x-for="b in forecastBranches" :key="b"><th x-text="b"></th></template></tr>
+        <template x-for="a in forecastBranches" :key="a">
+          <tr><th x-text="a"></th>
+            <template x-for="b in forecastBranches" :key="a + b">
+              <td :class="forecastCell(a, b).result" :title="forecastCell(a, b).files.join(', ')"
+                  x-text="{clean: 'clean', same_file_clean: 'same file', conflict: 'CONFLICT', unknown: '?', none: '', self: ''}[forecastCell(a, b).result]"></td>
+            </template></tr>
+        </template>
+      </table>
+      <p class="note">Green clean, yellow same file but clean, red conflict, grey unknown. Only pushed branches are forecast.</p>
+    </section>
+
+    <section class="panel w7">
+      <h2>Blast radius</h2>
+      <template x-if="!contract"><p class="empty">Appears when an agent declares an interface change.</p></template>
+      <div x-show="contract">
+        <div><b x-text="contract && `${contract.kind}: ${contract.target}`"></b>
+          <span class="pill" x-text="contract && contract.status"></span></div>
+        <div class="mono" x-text="contract && `${contract.before || '?'}  ->  ${contract.after || '?'}`"></div>
+        <p class="note" x-show="contract && !contract.blast">Computing likely impact...</p>
+        <p class="note" x-show="contract && contract.blast && contract.blast.error" x-text="contract && contract.blast && contract.blast.error"></p>
+      </div>
+      <div id="blast-graph"></div>
+      <p class="note">Likely impact from name matching (Python ast, git grep), not a guarantee. Yellow: claimed file, grey: unclaimed.</p>
+    </section>
+
+    <section class="panel w6">
+      <h2>Inbox notices</h2>
+      <template x-if="!noticeList.length"><p class="empty">No notices.</p></template>
+      <template x-for="n in noticeList" :key="n.id">
+        <div class="feed-item" :class="!n.read && 'info'">
+          <span class="t" x-text="time(n.ts)"></span><b x-text="`to ${n.to}: `"></b><span x-text="n.summary"></span>
+          <span class="pill" x-text="n.read ? 'read' : 'unread'"></span>
+        </div>
+      </template>
+    </section>
+
+    <section class="panel w6">
+      <h2>Decision log</h2>
+      <template x-if="!state.decisions.length"><p class="empty">No decisions logged.</p></template>
+      <template x-for="(d, i) in state.decisions.slice(0, 20)" :key="i">
+        <div class="feed-item"><span class="t" x-text="time(d.ts)"></span><span x-text="d.text"></span>
+          <span class="small" x-text="d.human ? ` (${d.human})` : ''"></span></div>
+      </template>
+    </section>
+
+    <section class="panel w12">
+      <h2>Recent events</h2>
+      <template x-for="t in state.ticker.slice(0, 15)" :key="t.seq">
+        <div class="feed-item"><span class="t" x-text="`#${t.seq} ${time(t.ts)}`"></span><span x-text="t.text"></span></div>
+      </template>
+    </section>
+  </main>
+
+  <div class="replay">
+    <button @click="goLive()" :disabled="live">Go live</button>
+    <input type="range" min="0" :max="events.length" :value="replayIndex" @input="scrub($event.target.value)">
+    <span class="pos" :class="live && 'live'" x-text="replayLabel"></span>
+  </div>
+</div>
+{% endif %}
+</body>
+</html>

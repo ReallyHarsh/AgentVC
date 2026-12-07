@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "agentvcs": {
+      "command": "avcs-mcp",
+      "args": [],
+      "env": {"AVCS_TOOL": "antigravity"}
+    }
+  }
+}

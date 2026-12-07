@@ -1,0 +1,6 @@
+[mcp_servers.agentvcs]
+command = "avcs-mcp"
+args = []
+
+[mcp_servers.agentvcs.env]
+AVCS_TOOL = "codex"

@@ -1,0 +1,57 @@
+"""Human tokens: issued by an admin, stored only as SHA-256 hashes."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+
+from server.services.common import Caller, Invalid, ServiceContext, Unauthorized, new_id
+from server.storage.interfaces import Human
+
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+TOKEN_PREFIX = "avcs_"
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def new_token() -> str:
+    return TOKEN_PREFIX + secrets.token_urlsafe(32)
+
+
+def create_human(ctx: ServiceContext, name: str, is_admin: bool = False) -> tuple[Human, str]:
+    """Create a human and return it with its plaintext token (shown once, never stored)."""
+    if not NAME_RE.match(name):
+        raise Invalid("name must be 1-64 chars of letters, digits, '.', '_' or '-'")
+    token = new_token()
+    with ctx.storage.write() as uow:
+        if uow.humans.get_by_name(name):
+            raise Invalid(f"human {name!r} already exists")
+        human = Human(new_id("h"), name, hash_token(token), is_admin, ctx.now())
+        uow.humans.add(human)
+    return human, token
+
+
+def rotate_token(ctx: ServiceContext, name: str) -> str:
+    token = new_token()
+    with ctx.storage.write() as uow:
+        human = uow.humans.get_by_name(name)
+        if human is None:
+            raise Invalid(f"human {name!r} not found")
+        uow.humans.set_token_hash(human.id, hash_token(token))
+    return token
+
+
+def authenticate(ctx: ServiceContext, token: str | None) -> Caller:
+    if not token:
+        raise Unauthorized("missing bearer token")
+    digest = hash_token(token.strip())
+    with ctx.storage.read() as uow:
+        human = uow.humans.get_by_token_hash(digest)
+    # The lookup is by hash; compare again in constant time as a belt-and-braces check.
+    if human is None or not hmac.compare_digest(human.token_hash, digest):
+        raise Unauthorized("invalid token")
+    return Caller(human_id=human.id, human_name=human.name, is_admin=human.is_admin)

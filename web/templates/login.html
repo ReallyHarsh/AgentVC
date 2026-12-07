@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentVCS: sign in</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <form class="login" id="login">
+    <h1>AgentVCS</h1>
+    <p class="tag">Air-traffic control for AI coding agents.</p>
+    <label for="token">Personal token (from your admin)</label>
+    <input id="token" type="password" autocomplete="off" required minlength="8">
+    <button type="submit">Open dashboard</button>
+    <p id="error" class="msg"></p>
+  </form>
+  <script>
+    document.getElementById("login").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const resp = await fetch("/login", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: document.getElementById("token").value }) });
+      if (resp.ok) { window.location = "/"; return; }
+      document.getElementById("error").textContent = "Token rejected.";
+    });
+  </script>
+</body>
+</html>
