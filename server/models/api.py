@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class _Req(BaseModel):
@@ -49,6 +49,7 @@ class ClaimResult(BaseModel):
     lease_expires_at: str | None = None
     paths: list[dict[str, str]] | None = None
     protected_paths: list[str] | None = None
+    unread_notices: list[dict[str, Any]] = []
 
 
 class CheckRequest(_Req):
@@ -59,6 +60,7 @@ class CheckResult(BaseModel):
     allowed: bool
     held_by: list[dict[str, Any]]
     protected: list[str]
+    unread_notices: list[dict[str, Any]] = []
 
 
 class ReleaseRequest(_Req):
@@ -66,12 +68,35 @@ class ReleaseRequest(_Req):
 
 
 class ContractRequest(_Req):
-    target: str = Field(min_length=1, max_length=500, description="Symbol (dotted) or repo path")
+    old_symbol: str | None = Field(default=None, min_length=1, max_length=500,
+                                   description="Existing (pre-change) symbol or repo path")
+    target: str | None = Field(default=None, min_length=1, max_length=500,
+                               description="Alias for old_symbol (symbol or repo path)")
+    symbol_or_path: str | None = Field(default=None, min_length=1, max_length=500,
+                                       description="Alias for old_symbol")
+    new_symbol: str | None = Field(default=None, max_length=500)
     kind: Literal["signature", "route", "schema", "config", "other"]
     before: str = Field(default="", max_length=4000)
     after: str = Field(default="", max_length=4000)
     claim_id: str | None = Field(default=None, max_length=64)
     branch: str | None = Branch
+
+    @model_validator(mode="after")
+    def _require_target(self) -> "ContractRequest":
+        resolved = self.old_symbol or self.target or self.symbol_or_path
+        if not resolved:
+            raise ValueError("old_symbol (or target) is required")
+        self.target = resolved
+        return self
+
+
+class PolicySyncRequest(_Req):
+    require_claim: bool | None = None
+    protected: list[str] | None = Field(default=None, max_length=500)
+    max_exclusive_paths: int | None = Field(default=None, ge=1, le=500)
+    max_exclusive_files: int | None = Field(default=None, ge=1, le=500)
+    disallow_top_level_dir_exclusive: bool | None = None
+    lease_seconds: int | None = Field(default=None, ge=30, le=7 * 24 * 3600)
 
 
 class DecisionRequest(_Req):
@@ -97,6 +122,7 @@ class VerifyResult(BaseModel):
     violations: list[dict[str, Any]]
     warnings: list[dict[str, Any]]
     checked: int
+    unread_notices: list[dict[str, Any]] = []
 
 
 class OkResponse(BaseModel):

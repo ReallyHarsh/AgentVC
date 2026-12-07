@@ -85,6 +85,7 @@ class Contract:
     blast: dict[str, Any] | None
     created_at: str
     branch: str | None
+    new_symbol: str | None = None
 
 
 @dataclass

@@ -67,6 +67,18 @@ def write_config(root: Path, server_url: str, project: str, default_branch: str,
     return f"wrote {CONFIG_REL.as_posix()}"
 
 
+def ensure_gitignore_session(root: Path) -> str:
+    entry = ".avcs/session.json"
+    gi = root / ".gitignore"
+    existing = gi.read_text(encoding="utf-8") if gi.exists() else ""
+    lines = [ln.strip() for ln in existing.splitlines()]
+    if entry in lines:
+        return ".gitignore already ignores .avcs/session.json"
+    prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+    gi.write_text(existing + prefix + entry + "\n", encoding="utf-8")
+    return "added .avcs/session.json to .gitignore"
+
+
 def _merge_json(path: Path, template: dict) -> str:
     if path.exists():
         try:
@@ -164,7 +176,8 @@ def init_repo(root: Path, server_url: str, project: str, default_branch: str = "
         raise WorkspaceError("--server and --project are required")
     if not os.path.isdir(root / ".git") and not git(root, "rev-parse", "--git-dir", check=False):
         raise WorkspaceError(f"{root} is not a Git repository")
-    actions = [write_config(root, server_url, project, default_branch, force)]
+    actions = [write_config(root, server_url, project, default_branch, force),
+               ensure_gitignore_session(root)]
     actions += write_rules(root)
     if mcp_tools:
         actions += write_mcp_configs(root, mcp_tools)

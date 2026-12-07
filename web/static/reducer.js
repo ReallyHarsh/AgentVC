@@ -61,7 +61,8 @@
       case "claim.forced": return `${p.forced_by} FORCED a claim for ${p.claim.human} on ${paths(p.claim.paths)}`;
       case "claim.approval_requested": return `${actor} needs approval for protected ${p.protected_paths.join(", ")}`;
       case "claim.approved": return `${p.approved_by} approved ${p.claim.human}'s claim on ${paths(p.claim.paths)}`;
-      case "contract.declared": return `${actor} declared ${p.contract.kind} change: ${p.contract.target}`;
+      case "contract.declared": return `${actor} declared ${p.contract.kind} change: ${p.contract.target}` +
+        (p.contract.new_symbol ? ` -> ${p.contract.new_symbol}` : "");
       case "contract.affected": return `Blast radius of ${p.target}: ${p.files.length} file(s), ${p.agents.length} agent(s)`;
       case "contract.committed": return `Contract ${p.contract_id} committed on ${p.branch}`;
       case "contract.merged": return `Contract ${p.contract_id} merged`;
@@ -79,6 +80,7 @@
   }
 
   function reduce(state, e) {
+    if (e.seq <= state.seq) return state;
     const p = e.payload || {};
     state.seq = e.seq;
     state.ts = e.ts;
@@ -102,14 +104,18 @@
       case "claim.stale": setStatus(state, p.claim_id, "stale"); break;
       case "claim.released": setStatus(state, p.claim_id, "done"); break;
       case "claim.abandoned": setStatus(state, p.claim_id, "abandoned"); break;
-      case "claim.contested":
-        state.contested[p.attempt_id] = Object.assign({}, p, { ts: e.ts, forced: false });
-        pushFeed(state, e, "warn", describe(state, e), { attempt_id: p.attempt_id });
+      case "claim.contested": {
+        const cid = p.claim_id || p.attempt_id;
+        state.contested[cid] = Object.assign({}, p, { claim_id: cid, ts: e.ts, forced: false });
+        pushFeed(state, e, "warn", describe(state, e), { attempt_id: cid, claim_id: cid });
         break;
+      }
       case "claim.forced":
         upsertClaim(state, p.claim);
         if (state.contested[p.attempt_id]) state.contested[p.attempt_id].forced = true;
-        state.feed.forEach((f) => { if (f.attempt_id === p.attempt_id) f.forced = true; });
+        state.feed.forEach((f) => {
+          if (f.attempt_id === p.attempt_id || f.claim_id === p.attempt_id) f.forced = true;
+        });
         pushFeed(state, e, "alert", describe(state, e));
         break;
       case "contract.declared":

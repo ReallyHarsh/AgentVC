@@ -96,3 +96,7 @@ class Conflict(ServiceError):
 
 class Invalid(ServiceError):
     status_code = 422
+
+
+class BadRequest(ServiceError):
+    status_code = 400

@@ -165,3 +165,39 @@ def test_hook_is_fast(hook_setup):
     elapsed = time.perf_counter() - start
     assert push.returncode == 0, push.stderr
     assert elapsed < 4.0, elapsed  # includes git push itself and Python start-up on Windows
+
+
+def test_rebase_or_merge_main_does_not_trigger_violation(hook_setup):
+    world, live, repos, ben_repo, env = hook_setup
+    # Teammate pushes an edit to app/auth.py (claimed by asha) onto main.
+    other = repos.clone("teammate")
+    write(other, "app/auth.py", "# main update by teammate\n")
+    commit_all(other, "teammate main commit")
+    git(other, "push", "-q", "origin", "main")
+
+    # Ben merges origin/main into feat-b and edits only his own claimed file.
+    git(ben_repo, "fetch", "-q", "origin")
+    git(ben_repo, "merge", "-q", "--no-edit", "origin/main")
+    write(ben_repo, "app/tasks.py", "# ben feature\n")
+    commit_all(ben_repo, "ben edit")
+    push = subprocess.run(["git", "push", "-q", "origin", "feat-b"], cwd=ben_repo, env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert push.returncode == 0, push.stderr
+
+
+def test_verify_prints_unread_notices_banner(hook_setup):
+    from server.services import notice_service
+
+    world, live, repos, ben_repo, env = hook_setup
+    with world.storage.write() as uow:
+        ben_agents = [a for a in uow.agents.list(world.project) if a.human_name == "ben"]
+        assert ben_agents
+        notice_service.create(uow, world.ctx.now(), world.project, ben_agents[0].id,
+                              "contract_change", "get_current_user signature changed", {})
+    write(ben_repo, "app/tasks.py", "# triggers pre-push verify\n")
+    commit_all(ben_repo, "tasks edit")
+    push = subprocess.run(["git", "push", "-q", "origin", "feat-b"], cwd=ben_repo, env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert push.returncode == 0, push.stderr
+    assert "unread notice" in push.stderr.lower()
+    assert "get_current_user signature changed" in push.stderr

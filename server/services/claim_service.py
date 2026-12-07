@@ -7,9 +7,9 @@ from typing import Any
 
 from server.services import event_service, lease_service, notice_service, project_service
 from server.services.common import (
-    Caller, Conflict, Forbidden, Invalid, NotFound, ServiceContext, add_seconds, new_id,
+    BadRequest, Caller, Conflict, Forbidden, Invalid, NotFound, ServiceContext, add_seconds, new_id,
 )
-from server.services.paths import InvalidPath, normalize_path, overlaps
+from server.services.paths import InvalidPath, is_dir_prefix, normalize_path, overlaps
 from server.storage.interfaces import Agent, Claim, ClaimPath, UnitOfWork
 
 MODES = ("exclusive", "shared")
@@ -88,7 +88,7 @@ def _analyze(uow: UnitOfWork, project_id: str, agent_id: str, paths: list[str], 
                         "branch": other.branch,
                         "lease_expires_at": other.lease_expires_at,
                     })
-                elif mode == "exclusive" and held.mode == "shared":
+                elif mode == "exclusive" and held.mode in ("shared", "inferred_shared"):
                     shared_warn.setdefault(p, set()).add(other.agent_id)
                     result.shared_holders.setdefault(other.id, (other, p))
                 elif mode == "shared" and held.mode == "exclusive":
@@ -129,6 +129,25 @@ def _lease_for(project, requested: int | None) -> int:
     return requested
 
 
+def _check_branch_and_scope(project, branch: str | None, paths: list[str], mode: str) -> str:
+    clean_branch = (branch or "").strip() or None
+    if clean_branch is None or clean_branch == project.default_branch:
+        raise BadRequest(
+            "cannot claim files on the default branch or detached HEAD",
+            suggestion="Create and switch to a feature branch (e.g. git checkout -b feat/<task>) before claiming files.",
+        )
+    if mode == "exclusive":
+        max_files = project_service.max_exclusive_files(project)
+        disallow_top = project_service.disallow_top_level_dir_exclusive(project)
+        top_dirs = [p for p in paths if is_dir_prefix(p) and p.count("/") == 1]
+        if (disallow_top and top_dirs) or len(paths) > max_files:
+            raise BadRequest(
+                "exclusive claim is too broad",
+                suggestion=f"Claim specific files or narrower subdirectories (<= {max_files} files) instead of a top-level directory.",
+            )
+    return clean_branch
+
+
 def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any]:
     if not caller.agent_id or not caller.project_id:
         raise Invalid("claims require an agent session")
@@ -141,6 +160,7 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
     with ctx.storage.write() as uow:
         now = ctx.now()
         project = project_service.get_project(uow, caller.project_id)
+        branch = _check_branch_and_scope(project, req.branch, paths, req.mode)
         lease = _lease_for(project, req.lease_seconds)
         lease_service.sweep(uow, project.id, now)
         agent = uow.agents.get(caller.agent_id)
@@ -152,24 +172,32 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
         path_modes = [{"path": p, "mode": req.mode} for p in paths]
 
         if analysis.conflicts:
-            attempt_id = new_id("ca")
+            contested = Claim(
+                id=new_id("c"), project_id=project.id, agent_id=agent.id, branch=branch,
+                base_sha=req.base_sha, task=req.task, intent=req.intent, status="contested",
+                lease_expires_at=add_seconds(now, lease), created_at=now, lease_seconds=lease,
+                paths=[ClaimPath(p, req.mode) for p in paths],
+            )
+            uow.claims.add(contested)
             event_service.emit(uow, now, project.id, "claim.contested", {
-                "attempt_id": attempt_id, "agent_id": agent.id, "human": agent.human_name,
+                "attempt_id": contested.id, "claim_id": contested.id,
+                "agent_id": agent.id, "human": agent.human_name,
                 "tool": agent.tool, "paths": path_modes, "intent": req.intent, "task": req.task,
-                "branch": req.branch, "base_sha": req.base_sha, "conflicts": analysis.conflicts,
-            }, agent_id=agent.id)
+                "branch": branch, "base_sha": req.base_sha, "conflicts": analysis.conflicts,
+            }, agent_id=agent.id, claim_id=contested.id)
             return {
                 "status": "contested",
-                "claim_id": None,
-                "attempt_id": attempt_id,
+                "claim_id": contested.id,
+                "attempt_id": contested.id,
                 "conflicts": analysis.conflicts,
                 "warnings": analysis.warnings,
                 "suggestion": _suggestion(analysis.conflicts),
+                "unread_notices": notice_service.unread_summary(uow, agent.id),
             }
 
         if analysis.protected:
             pending = Claim(
-                id=new_id("c"), project_id=project.id, agent_id=agent.id, branch=req.branch,
+                id=new_id("c"), project_id=project.id, agent_id=agent.id, branch=branch,
                 base_sha=req.base_sha, task=req.task, intent=req.intent, status="pending_approval",
                 lease_expires_at=add_seconds(now, lease), created_at=now, lease_seconds=lease,
                 paths=[ClaimPath(p, req.mode) for p in paths],
@@ -186,11 +214,17 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
                 "warnings": analysis.warnings,
                 "protected_paths": analysis.protected,
                 "suggestion": "Protected paths need a human to approve this claim on the dashboard.",
+                "unread_notices": notice_service.unread_summary(uow, agent.id),
             }
 
-        result_claim = _grant(uow, now, project.id, agent, req, paths, lease, analysis)
+        req_with_branch = ClaimInput(
+            paths=req.paths, intent=req.intent, task=req.task, mode=req.mode,
+            branch=branch, base_sha=req.base_sha, lease_seconds=req.lease_seconds,
+        )
+        result_claim = _grant(uow, now, project.id, agent, req_with_branch, paths, lease, analysis)
         status = "granted_with_warnings" if analysis.warnings else "granted"
-        return {
+        unread = notice_service.unread_summary(uow, agent.id)
+        out = {
             "status": status,
             "claim_id": result_claim.id,
             "conflicts": [],
@@ -198,7 +232,11 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
             "lease_expires_at": result_claim.lease_expires_at,
             "paths": [{"path": p.path, "mode": p.mode} for p in result_claim.paths],
             "suggestion": None,
+            "unread_notices": unread,
         }
+    if req.mode == "exclusive" and any(p.endswith(".py") or is_dir_prefix(p) for p in paths):
+        ctx.analysis.enqueue("deps", project_id=project.id, claim_id=result_claim.id)
+    return out
 
 
 def _grant(uow: UnitOfWork, now: str, project_id: str, agent: Agent, req: ClaimInput,
@@ -292,7 +330,8 @@ def check(ctx: ServiceContext, caller: Caller, raw_paths: list[str]) -> dict[str
                 protected.append(p)
                 if not own_cover:
                     allowed = False
-        return {"allowed": allowed, "held_by": held_by, "protected": protected}
+        return {"allowed": allowed, "held_by": held_by, "protected": protected,
+                "unread_notices": notice_service.unread_summary(uow, caller.agent_id)}
 
 
 def release(ctx: ServiceContext, caller: Caller, claim_id: str, summary: str = "") -> dict[str, Any]:
@@ -306,7 +345,8 @@ def release(ctx: ServiceContext, caller: Caller, claim_id: str, summary: str = "
         if not is_owner and not caller.is_admin:
             raise Forbidden("only the claim owner or an admin can release this claim")
         if claim_row.status in ("done", "abandoned"):
-            return {"ok": True, "status": claim_row.status, "already": True}
+            return {"ok": True, "status": claim_row.status, "already": True,
+                    "unread_notices": notice_service.unread_summary(uow, caller.agent_id)}
         claim_row.released_at = now
         if is_owner:
             claim_row.status = "done"
@@ -325,13 +365,15 @@ def release(ctx: ServiceContext, caller: Caller, claim_id: str, summary: str = "
             notice_service.create(uow, now, claim_row.project_id, claim_row.agent_id, "info",
                                   f"Admin {caller.human_name} released your claim {claim_id}.",
                                   {"claim_id": claim_id})
+        unread = notice_service.unread_summary(uow, caller.agent_id)
     ctx.analysis.enqueue("honesty", project_id=claim_row.project_id, claim_id=claim_id)
-    return {"ok": True, "status": claim_row.status}
+    return {"ok": True, "status": claim_row.status, "unread_notices": unread}
 
 
 def approve(ctx: ServiceContext, caller: Caller, claim_id: str) -> dict[str, Any]:
     if not caller.is_admin:
         raise Forbidden("approval requires an admin")
+    conflict_details: list[dict[str, Any]] | None = None
     with ctx.storage.write() as uow:
         now = ctx.now()
         pending = uow.claims.get(claim_id)
@@ -349,73 +391,124 @@ def approve(ctx: ServiceContext, caller: Caller, claim_id: str) -> dict[str, Any
             a = _analyze(uow, pending.project_id, pending.agent_id, [cp.path], cp.mode, live)
             conflicts += a.conflicts
         if conflicts:
-            raise Conflict("approving would conflict with an active exclusive claim", conflicts=conflicts)
-        pending.status = "active"
-        pending.approved_by = caller.human_id
-        pending.lease_expires_at = add_seconds(now, pending.lease_seconds)
-        uow.claims.update(pending)
-        agent = uow.agents.get(pending.agent_id)
-        assert agent is not None
-        event_service.emit(uow, now, pending.project_id, "claim.approved", {
-            "claim": event_service.claim_snapshot(pending, agent), "approved_by": caller.human_name,
-        }, agent_id=pending.agent_id, claim_id=pending.id)
-        notice_service.create(uow, now, pending.project_id, pending.agent_id, "approval",
-                              f"{caller.human_name} approved your claim {claim_id} on protected paths.",
-                              {"claim_id": claim_id})
-        return {"ok": True, "status": "active", "lease_expires_at": pending.lease_expires_at}
+            pending.status = "contested"
+            uow.claims.update(pending)
+            agent = uow.agents.get(pending.agent_id)
+            event_service.emit(uow, now, pending.project_id, "claim.contested", {
+                "attempt_id": pending.id, "claim_id": pending.id,
+                "agent_id": pending.agent_id,
+                "human": agent.human_name if agent else "",
+                "tool": agent.tool if agent else "",
+                "paths": [{"path": p.path, "mode": p.mode} for p in pending.paths],
+                "intent": pending.intent, "task": pending.task,
+                "branch": pending.branch, "base_sha": pending.base_sha,
+                "conflicts": conflicts,
+            }, agent_id=pending.agent_id, claim_id=pending.id)
+            conflict_details = conflicts
+        else:
+            pending.status = "active"
+            pending.approved_by = caller.human_id
+            pending.lease_expires_at = add_seconds(now, pending.lease_seconds)
+            uow.claims.update(pending)
+            agent = uow.agents.get(pending.agent_id)
+            assert agent is not None
+            event_service.emit(uow, now, pending.project_id, "claim.approved", {
+                "claim": event_service.claim_snapshot(pending, agent), "approved_by": caller.human_name,
+            }, agent_id=pending.agent_id, claim_id=pending.id)
+            notice_service.create(uow, now, pending.project_id, pending.agent_id, "approval",
+                                  f"{caller.human_name} approved your claim {claim_id} on protected paths.",
+                                  {"claim_id": claim_id})
+            return {"ok": True, "status": "active", "lease_expires_at": pending.lease_expires_at}
+    assert conflict_details is not None
+    raise Conflict("approving would conflict with an active exclusive claim", conflicts=conflict_details)
 
 
-def force(ctx: ServiceContext, caller: Caller, attempt_id: str) -> dict[str, Any]:
-    """Grant a contested attempt despite conflicts. Never allowed on protected paths."""
+def force(ctx: ServiceContext, caller: Caller, claim_id: str) -> dict[str, Any]:
+    """Grant a contested claim, abandoning displaced overlapping exclusive claims. Never allowed on protected paths."""
     if not caller.is_admin:
         raise Forbidden("force requires an admin")
     with ctx.storage.write() as uow:
         now = ctx.now()
-        attempt = None
-        for project in uow.projects.list():
-            for event in uow.events.by_type(project.id, "claim.contested", limit=1000):
-                if event.payload.get("attempt_id") == attempt_id:
-                    attempt = event
-                    break
-            if attempt:
-                break
-        if attempt is None:
-            raise NotFound(f"contested attempt {attempt_id} not found")
-        p = attempt.payload
-        project = project_service.get_project(uow, attempt.project_id)
-        agent = uow.agents.get(p["agent_id"])
+        contested = uow.claims.get(claim_id)
+        if contested is None:
+            raise NotFound(f"contested claim {claim_id} not found")
+        if contested.status == "active" and contested.forced_by:
+            return {"ok": True, "claim_id": contested.id, "already": True}
+        if contested.status != "contested":
+            raise Conflict(f"claim {claim_id} is {contested.status}, not contested")
+        project = project_service.get_project(uow, contested.project_id)
+        agent = uow.agents.get(contested.agent_id)
         if agent is None:
-            raise NotFound("agent of the contested attempt no longer exists")
-        for forced in uow.events.by_type(project.id, "claim.forced", limit=1000):
-            if forced.payload.get("attempt_id") == attempt_id:
-                return {"ok": True, "claim_id": forced.payload["claim"]["id"], "already": True}
-        paths = [pm["path"] for pm in p["paths"]]
-        mode = p["paths"][0]["mode"] if p["paths"] else "exclusive"
+            raise NotFound("agent of the contested claim no longer exists")
+        paths = [cp.path for cp in contested.paths]
+        mode = contested.paths[0].mode if contested.paths else "exclusive"
         patterns = project_service.protected_patterns(uow, project.id)
         if any(project_service.protected_matches(path, patterns) for path in paths):
             raise Forbidden("protected paths cannot be forced; approve a claim instead")
+
         lease_service.sweep(uow, project.id, now)
         live = uow.claims.list(project.id, statuses=("active", "stale"))
         analysis = _analyze(uow, project.id, agent.id, paths, mode, live)
-        req = ClaimInput(paths=paths, intent=p["intent"], task=p.get("task") or "", mode=mode,
-                         branch=p.get("branch"), base_sha=p.get("base_sha"))
-        lease = project_service.lease_seconds(project)
-        forced_claim = _grant(uow, now, project.id, agent, req, paths, lease, analysis,
-                              forced_by=caller.human_id)
-        overridden = sorted({c["claim_id"] for c in analysis.conflicts})
-        event_service.emit(uow, now, project.id, "claim.forced", {
-            "claim": event_service.claim_snapshot(forced_claim, agent), "forced_by": caller.human_name,
-            "attempt_id": attempt_id, "overridden_claims": overridden,
-        }, agent_id=agent.id, claim_id=forced_claim.id)
-        for c in analysis.conflicts:
+
+        # Abandon stale takeovers if any
+        for stale in analysis.takeovers.values():
+            stale.status = "abandoned"
+            stale.released_at = now
+            uow.claims.update(stale)
+            event_service.emit(uow, now, project.id, "claim.abandoned",
+                               {"claim_id": stale.id, "reason": "lease expired; taken over", "by": agent.id},
+                               agent_id=stale.agent_id, claim_id=stale.id)
             notice_service.create(
-                uow, now, project.id, c["held_by"]["agent"], "claim_overlap",
-                f"Admin {caller.human_name} forced a claim on {c['path']} for {agent.human_name} "
-                f"({agent.tool}) despite your exclusive claim.",
-                {"path": c["path"], "claim_id": forced_claim.id, "your_claim_id": c["claim_id"],
+                uow, now, project.id, stale.agent_id, "claim_taken_over",
+                f"Your stale claim {stale.id} was taken over by {agent.human_name} ({agent.tool}).",
+                {"claim_id": stale.id, "by_agent": agent.id, "by_human": agent.human_name,
+                 "paths": [p.path for p in stale.paths], "intent": contested.intent},
+            )
+
+        # Abandon displaced active exclusive claims and notify their owners
+        displaced_ids = sorted({c["claim_id"] for c in analysis.conflicts})
+        displaced_paths: dict[str, list[str]] = {}
+        for c in analysis.conflicts:
+            displaced_paths.setdefault(c["claim_id"], []).append(c["path"])
+        for other_id in displaced_ids:
+            other = uow.claims.get(other_id)
+            if other is None or other.status != "active":
+                continue
+            other.status = "abandoned"
+            other.released_at = now
+            other.summary = other.summary or f"forced override by admin {caller.human_name}"
+            uow.claims.update(other)
+            event_service.emit(uow, now, project.id, "claim.abandoned",
+                               {"claim_id": other.id, "reason": f"forced override by admin {caller.human_name}",
+                                "by": caller.human_id},
+                               agent_id=other.agent_id, claim_id=other.id)
+            notice_service.create(
+                uow, now, project.id, other.agent_id, "claim_taken_over",
+                f"Admin {caller.human_name} forced a claim on {', '.join(displaced_paths[other.id])} "
+                f"for {agent.human_name} ({agent.tool}); your claim {other.id} was abandoned.",
+                {"claim_id": other.id, "by_claim_id": contested.id, "by_agent": agent.id,
+                 "by_human": agent.human_name, "paths": displaced_paths[other.id],
                  "forced_by": caller.human_name},
             )
+
+        lease = contested.lease_seconds or project_service.lease_seconds(project)
+        contested.status = "active"
+        contested.forced_by = caller.human_id
+        contested.lease_expires_at = add_seconds(now, lease)
+        uow.claims.update(contested)
+
+        event_service.emit(uow, now, project.id, "claim.forced", {
+            "claim": event_service.claim_snapshot(contested, agent), "forced_by": caller.human_name,
+            "attempt_id": contested.id, "overridden_claims": displaced_ids,
+        }, agent_id=agent.id, claim_id=contested.id)
+        for other, path in analysis.shared_holders.values():
+            notice_service.create(
+                uow, now, project.id, other.agent_id, "claim_overlap",
+                f"{agent.human_name} ({agent.tool}) claimed {path} exclusively; you depend on it.",
+                {"path": path, "claim_id": contested.id, "by_agent": agent.id, "by_human": agent.human_name,
+                 "intent": contested.intent, "your_claim_id": other.id},
+            )
         notice_service.create(uow, now, project.id, agent.id, "info",
-                              f"Admin {caller.human_name} forced your contested claim {forced_claim.id}.",
-                              {"claim_id": forced_claim.id, "attempt_id": attempt_id})
-        return {"ok": True, "claim_id": forced_claim.id}
+                              f"Admin {caller.human_name} forced your contested claim {contested.id}.",
+                              {"claim_id": contested.id, "attempt_id": contested.id})
+        return {"ok": True, "claim_id": contested.id}

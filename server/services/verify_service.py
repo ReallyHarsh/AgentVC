@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.services import event_service, lease_service, project_service
+from server.services import event_service, lease_service, notice_service, project_service
 from server.services.common import Caller, Invalid, ServiceContext
 from server.services.paths import InvalidPath, covers, normalize_path
 from server.storage.interfaces import Agent
@@ -38,8 +38,12 @@ def verify(ctx: ServiceContext, caller: Caller, project_id: str, branch: str | N
         strict = project_service.require_claim(project)
         patterns = project_service.protected_patterns(uow, project_id)
         live = uow.claims.list(project_id, statuses=("active", "stale", "pending_approval"))
-        # The claimant is identified by branch: hooks send the current branch, CI the PR head.
+        # Claimant is identified by (project, branch); prefer matching agent_id when known.
         own = [c for c in live if branch and c.branch == branch]
+        if caller.agent_id:
+            agent_own = [c for c in own if c.agent_id == caller.agent_id]
+            if agent_own:
+                own = agent_own
         own_agent_ids = {c.agent_id for c in own}
         others = [c for c in live if c.status == "active" and c.agent_id not in own_agent_ids]
         agents: dict[str, Agent | None] = {}
@@ -52,8 +56,14 @@ def verify(ctx: ServiceContext, caller: Caller, project_id: str, branch: str | N
         violations: list[dict[str, Any]] = []
         warnings: list[dict[str, Any]] = []
         for f in files:
-            active_cover = [c for c in own if c.status == "active" and any(covers(p.path, f) for p in c.paths)]
-            stale_cover = [c for c in own if c.status == "stale" and any(covers(p.path, f) for p in c.paths)]
+            active_cover = [
+                c for c in own
+                if c.status == "active" and any(p.mode != "inferred_shared" and covers(p.path, f) for p in c.paths)
+            ]
+            stale_cover = [
+                c for c in own
+                if c.status == "stale" and any(p.mode != "inferred_shared" and covers(p.path, f) for p in c.paths)
+            ]
             if project_service.protected_matches(f, patterns) and not active_cover:
                 violations.append({"file": f, "kind": "protected_unapproved",
                                    "message": f"{f} is protected and has no approved claim on this branch"})
@@ -85,5 +95,6 @@ def verify(ctx: ServiceContext, caller: Caller, project_id: str, branch: str | N
             "violations": violations, "warnings": warnings,
         }, agent_id=caller.agent_id)
         claimants = [{"claim_id": c.id, "status": c.status, **_who(agent(c.agent_id))} for c in own]
+        unread = notice_service.unread_summary(uow, caller.agent_id)
         return {"ok": ok, "branch": branch, "claimants": claimants, "violations": violations,
-                "warnings": warnings, "checked": len(files)}
+                "warnings": warnings, "checked": len(files), "unread_notices": unread}

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from server.services import claim_service, lease_service, notice_service
+from server.services import claim_service, lease_service, notice_service, project_service
 from server.services.claim_service import ClaimInput
-from server.services.common import Conflict, Forbidden, Invalid
+from server.services.common import BadRequest, Conflict, Forbidden, Invalid
 from server.services.paths import InvalidPath, covers, normalize_path, overlaps
 
 
@@ -42,6 +42,8 @@ def test_overlap_rules():
     assert overlaps("src/", "src/sub/")
     assert not overlaps("src/a.py", "src/ab.py")
     assert not overlaps("src/a", "src/a.py")
+    assert not overlaps("src/auth", "src/auth_utils.py")
+    assert overlaps("src/auth/", "src/auth/jwt.py")
     assert not overlaps("src/", "srcx/a.py")
     assert covers("src/", "src/x/y.py") and not covers("src/a.py", "src/a.pyc")
 
@@ -54,15 +56,17 @@ def test_exclusive_vs_exclusive_is_contested(world):
     assert first["status"] == "granted"
     second = claim(world, b, ["src/auth.py"])
     assert second["status"] == "contested"
-    assert second["claim_id"] is None
+    assert second["claim_id"] is not None
+    assert second["attempt_id"] == second["claim_id"]
     conflict = second["conflicts"][0]
     assert conflict["path"] == "src/auth.py"
     assert conflict["held_by"] == {"agent": a.agent_id, "human": "asha", "tool": "codex", "label": None}
     assert conflict["intent"] == "Implement JWT auth"
     assert "asha" in second["suggestion"]
-    # contested writes no claim row
+    # contested row is persisted with status='contested' and ignored by active overlap checks
     with world.storage.read() as uow:
-        assert len(uow.claims.list(world.project)) == 1
+        assert len(uow.claims.list(world.project, statuses=("active",))) == 1
+        assert uow.claims.get(second["claim_id"]).status == "contested"
     assert "claim.contested" in world.event_types()
 
 
@@ -95,9 +99,9 @@ def test_directory_prefix_overlap_both_ways(world):
     claim(world, a, ["src/auth/"])
     assert claim(world, b, ["src/auth/jwt.py"])["status"] == "contested"
     c = world.agent("cara")
-    claim(world, c, ["lib/x.py"])
-    assert claim(world, b, ["lib/"])["status"] == "contested"
-    assert claim(world, b, ["libx/y.py"])["status"] == "granted"
+    claim(world, c, ["lib/pkg/x.py"])
+    assert claim(world, b, ["lib/pkg/"])["status"] == "contested"
+    assert claim(world, b, ["lib/pkgx/y.py"])["status"] == "granted"
 
 
 def test_idempotent_reclaim_merges(world):
@@ -206,7 +210,7 @@ def test_protected_needs_approval_then_admin_approves(world):
     res = claim(world, a, ["db/schema.sql"])
     assert res["status"] == "needs_approval" and res["claim_id"]
     assert claim(world, a, [".github/workflows/ci.yml"])["status"] == "needs_approval"
-    assert claim(world, a, ["db/"])["status"] == "needs_approval"  # dir covering a protected file
+    assert claim(world, a, [".github/workflows/"])["status"] == "needs_approval"
     with pytest.raises(Forbidden):
         claim_service.approve(world.ctx, a, res["claim_id"])
     ok = claim_service.approve(world.ctx, admin, res["claim_id"])
@@ -226,6 +230,8 @@ def test_pending_claim_does_not_block_and_approval_rechecks_conflicts(world):
     claim_service.approve(world.ctx, admin, other)
     with pytest.raises(Conflict):
         claim_service.approve(world.ctx, admin, pending)
+    with world.storage.read() as uow:
+        assert uow.claims.get(pending).status == "contested"
 
 
 def test_release_sets_done_with_summary_and_is_idempotent(world):
@@ -251,17 +257,55 @@ def test_admin_release_of_others_claim_abandons_it(world):
 def test_force_contested_attempt(world):
     a, b = world.agent("asha"), world.agent("ben")
     admin = world.human("root", admin=True)
-    claim(world, a, ["src/a.py"])
+    orig_id = claim(world, a, ["src/a.py"])["claim_id"]
     contested = claim(world, b, ["src/a.py"])
     with pytest.raises(Forbidden):
-        claim_service.force(world.ctx, b, contested["attempt_id"])
-    forced = claim_service.force(world.ctx, admin, contested["attempt_id"])
+        claim_service.force(world.ctx, b, contested["claim_id"])
+    forced = claim_service.force(world.ctx, admin, contested["claim_id"])
+    assert forced["claim_id"] == contested["claim_id"]
     with world.storage.read() as uow:
         c = uow.claims.get(forced["claim_id"])
+        orig = uow.claims.get(orig_id)
     assert c.forced_by == admin.human_id and c.status == "active"
-    assert claim_service.force(world.ctx, admin, contested["attempt_id"])["already"] is True
+    assert orig.status == "abandoned"
+    assert claim_service.force(world.ctx, admin, contested["claim_id"])["already"] is True
     assert "claim.forced" in world.event_types()
-    assert any(n["kind"] == "claim_overlap" for n in notice_service.inbox(world.ctx, a))
+    assert "claim.abandoned" in world.event_types()
+    assert any(n["kind"] == "claim_taken_over" for n in notice_service.inbox(world.ctx, a))
+
+
+def test_claim_on_default_branch_or_empty_rejected(world):
+    a = world.agent("asha")
+    for bad_branch in ("main", "", None):
+        with pytest.raises(BadRequest) as exc_info:
+            claim(world, a, ["src/a.py"], branch=bad_branch)
+        assert exc_info.value.status_code == 400
+        assert "feature branch" in exc_info.value.details["suggestion"]
+
+
+def test_anti_squatting_rejects_broad_exclusive_claims(world):
+    a = world.agent("asha")
+    with pytest.raises(BadRequest) as exc_info:
+        claim(world, a, ["src/"])
+    assert exc_info.value.status_code == 400
+    assert "narrower" in exc_info.value.details["suggestion"]
+    # Shared claims on top-level directories are still permitted.
+    assert claim(world, a, ["src/"], mode="shared")["status"] == "granted"
+    # More than max_exclusive_files (25) is rejected.
+    many = [f"src/f{i}.py" for i in range(26)]
+    with pytest.raises(BadRequest):
+        claim(world, a, many)
+
+
+def test_pathspec_protected_matching_and_parent_dir(world):
+    project_service.update_policies(world.ctx, world.project, {
+        "protected": ["*.lock", ".github/workflows/*.yml"],
+        "disallow_top_level_dir_exclusive": False,
+    })
+    a = world.agent("asha")
+    assert claim(world, a, ["uv.lock"])["status"] == "needs_approval"
+    assert claim(world, a, [".github/workflows/ci.yml"])["status"] == "needs_approval"
+    assert claim(world, a, [".github/"])["status"] == "needs_approval"
 
 
 def test_force_is_refused_on_protected_paths(world):

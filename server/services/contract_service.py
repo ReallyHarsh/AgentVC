@@ -14,7 +14,8 @@ KINDS = ("signature", "route", "schema", "config", "other")
 
 
 def declare(ctx: ServiceContext, caller: Caller, target: str, kind: str, before: str, after: str,
-            claim_id: str | None = None, branch: str | None = None) -> dict[str, Any]:
+            claim_id: str | None = None, branch: str | None = None,
+            new_symbol: str | None = None) -> dict[str, Any]:
     if not caller.agent_id or not caller.project_id:
         raise Invalid("declaring a contract requires an agent session")
     if kind not in KINDS:
@@ -22,6 +23,7 @@ def declare(ctx: ServiceContext, caller: Caller, target: str, kind: str, before:
     target = target.strip()
     if not target or "\x00" in target:
         raise Invalid("target is required")
+    clean_new = new_symbol.strip() if new_symbol and new_symbol.strip() else None
     with ctx.storage.write() as uow:
         now = ctx.now()
         project_service.get_project(uow, caller.project_id)
@@ -41,14 +43,15 @@ def declare(ctx: ServiceContext, caller: Caller, target: str, kind: str, before:
             id=new_id("k"), project_id=caller.project_id, claim_id=claim.id if claim else None,
             agent_id=caller.agent_id, target=target, kind=kind, before_text=before or None,
             after_text=after or None, status="proposed", blast=None, created_at=now,
-            branch=branch or (claim.branch if claim else None),
+            branch=branch or (claim.branch if claim else None), new_symbol=clean_new,
         )
         uow.contracts.add(contract)
         event_service.emit(uow, now, caller.project_id, "contract.declared",
                            {"contract": event_service.contract_snapshot(contract)},
                            agent_id=caller.agent_id, claim_id=contract.claim_id)
+        unread = notice_service.unread_summary(uow, caller.agent_id)
     ctx.analysis.enqueue("blast", project_id=contract.project_id, contract_id=contract.id)
-    return contract_dict(contract)
+    return {**contract_dict(contract), "unread_notices": unread}
 
 
 def get(ctx: ServiceContext, contract_id: str) -> dict[str, Any]:
@@ -104,11 +107,13 @@ def apply_blast(ctx: ServiceContext, contract_id: str, files: list[str], ref: st
         for entry in agents_out:
             if entry["agent_id"] == contract.agent_id:
                 continue
+            rename_note = f" (renamed to {contract.new_symbol})" if contract.new_symbol else ""
             notice_service.create(
                 uow, now, contract.project_id, entry["agent_id"], "contract_change",
-                f"{blast['author']['human']} changed {contract.kind} {contract.target}: "
+                f"{blast['author']['human']} changed {contract.kind} {contract.target}{rename_note}: "
                 f"{contract.before_text or '?'} -> {contract.after_text or '?'}",
-                {"contract_id": contract.id, "target": contract.target, "kind": contract.kind,
+                {"contract_id": contract.id, "target": contract.target, "old_symbol": contract.target,
+                 "new_symbol": contract.new_symbol, "kind": contract.kind,
                  "before": contract.before_text, "after": contract.after_text,
                  "referencing_files": entry["files"],
                  "author_intent": author_claim.intent if author_claim else None},

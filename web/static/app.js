@@ -185,7 +185,7 @@ function dashboard(project, isAdmin) {
     },
     release(c) { this.act(`/claims/${c.id}/release`, `Release ${c.human}'s claim ${c.id}`); },
     approve(c) { this.act(`/claims/${c.id}/approve`, `Approve ${c.human}'s protected claim ${c.id}`); },
-    force(f) { this.act(`/claims/${f.attempt_id}/force`, `Force the contested claim ${f.attempt_id}`); },
+    force(f) { this.act(`/claims/${f.claim_id || f.attempt_id}/force`, `Force the contested claim ${f.claim_id || f.attempt_id}`); },
     async logout() { await fetch("/logout", { method: "POST" }); window.location = "/login"; },
 
     // ---- blast-radius graph ----

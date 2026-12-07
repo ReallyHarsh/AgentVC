@@ -16,7 +16,7 @@ router = APIRouter(tags=["ledger"])
 @router.get("/ledger")
 def get_ledger(project: str | None = Query(default=None, max_length=64),
                caller: Caller = Depends(optional_agent), ctx: ServiceContext = Depends(get_ctx)):
-    return ledger_service.get_ledger(ctx, project_for(caller, project))
+    return ledger_service.get_ledger(ctx, project_for(caller, project), caller=caller)
 
 
 @router.post("/decisions")

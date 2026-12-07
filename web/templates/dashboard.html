@@ -66,7 +66,7 @@
       <template x-for="f in state.feed.slice(0, 40)" :key="f.seq">
         <div class="feed-item" :class="f.level">
           <span class="t" x-text="time(f.ts)"></span><span x-text="f.text"></span>
-          <button x-show="isAdmin && live && f.attempt_id && !f.forced" @click="force(f)" style="margin-left:8px">Force</button>
+          <button x-show="isAdmin && live && f.type === 'claim.contested' && (f.claim_id || f.attempt_id) && !f.forced" @click="force(f)" style="margin-left:8px">Force</button>
           <span class="pill forced" x-show="f.forced">forced</span>
         </div>
       </template>

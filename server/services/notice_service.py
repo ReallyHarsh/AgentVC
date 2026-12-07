@@ -33,6 +33,22 @@ def notice_dict(notice: Notice) -> dict[str, Any]:
     }
 
 
+def unread_summary(uow: UnitOfWork, agent_id: str | None) -> list[dict[str, Any]]:
+    """Compact list of unread notices without marking them read (piggybacked on responses)."""
+    if not agent_id:
+        return []
+    return [
+        {
+            "id": n.id,
+            "kind": n.kind,
+            "summary": n.payload.get("summary", ""),
+            "created_at": n.created_at,
+            "payload": n.payload,
+        }
+        for n in uow.notices.unread(agent_id)
+    ]
+
+
 def inbox(ctx: ServiceContext, caller: Caller, mark_read: bool = True) -> list[dict[str, Any]]:
     if not caller.agent_id or not caller.project_id:
         raise Invalid("inbox requires an agent session")

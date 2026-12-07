@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -86,10 +87,20 @@ def check(paths: list[str]) -> dict:
 
 
 @server.tool()
-def declare_interface_change(symbol_or_path: str, kind: str, before: str, after: str) -> dict:
-    """Declare a change to a function signature, API route, schema or config others may use,
-    BEFORE committing it. kind: signature | route | schema | config | other."""
-    return _call(_client().declare, symbol_or_path, kind, before, after, None, _workspace().branch())
+def declare_interface_change(
+    old_symbol: str,
+    kind: str,
+    before: str,
+    after: str,
+    new_symbol: str | None = None,
+) -> dict:
+    """Declare a change to a function signature, API route, schema or config BEFORE committing it.
+
+    Pass the EXISTING (pre-change) symbol name or file path currently in the repository as `old_symbol`
+    so callers can be located. If renamed, also pass `new_symbol` for display.
+    kind: signature | route | schema | config | other.
+    """
+    return _call(_client().declare, old_symbol, kind, before, after, None, _workspace().branch(), new_symbol)
 
 
 @server.tool()
@@ -131,6 +142,7 @@ def ledger_resource() -> str:
 
 
 def main() -> None:
+    logging.basicConfig(stream=sys.stderr, level=logging.WARNING, force=True)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     server.run("stdio")
 

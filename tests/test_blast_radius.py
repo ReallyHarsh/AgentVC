@@ -95,3 +95,34 @@ def test_without_mirror_blast_reports_error_but_contract_is_kept(world):
     blast = contract_service.get(world.ctx, k["id"])["blast"]
     assert blast["error"] and blast["files"] == []
     assert k["status"] == "proposed"
+
+
+def test_rename_with_old_symbol_and_new_symbol(mirror_world):
+    world, repos, mirror = mirror_world
+    author, dependent = world.agent("asha", "codex"), world.agent("ben", "claude_code")
+    claim_service.claim(world.ctx, author, ClaimInput(paths=["app/auth.py"], intent="Rename auth", branch="feat-auth"))
+    claim_service.claim(world.ctx, dependent, ClaimInput(paths=["app/tasks.py"], intent="Tasks", branch="feat-tasks"))
+    contract = contract_service.declare(
+        world.ctx, author, "get_current_user", "signature",
+        "get_current_user(token)", "get_session_user(request)", new_symbol="get_session_user",
+    )
+    assert contract["new_symbol"] == "get_session_user"
+    notices = notice_service.inbox(world.ctx, dependent)
+    assert len(notices) == 1
+    assert notices[0]["payload"]["old_symbol"] == "get_current_user"
+    assert notices[0]["payload"]["new_symbol"] == "get_session_user"
+    assert "get_session_user" in notices[0]["payload"]["summary"]
+
+
+def test_implicit_python_shared_deps_attached_best_effort(mirror_world):
+    world, repos, mirror = mirror_world
+    a, b = world.agent("asha"), world.agent("ben")
+    cid_a = claim_service.claim(world.ctx, a, ClaimInput(paths=["app/tasks.py"], intent="Tasks", branch="feat-a"))["claim_id"]
+    cid_b = claim_service.claim(world.ctx, b, ClaimInput(paths=["app/auth.py"], intent="Auth", branch="feat-b"))["claim_id"]
+    with world.storage.read() as uow:
+        ca = uow.claims.get(cid_a)
+        cb = uow.claims.get(cid_b)
+    inferred_a = {p.path: p.mode for p in ca.paths}
+    inferred_b = {p.path: p.mode for p in cb.paths}
+    assert inferred_a == {"app/tasks.py": "exclusive", "app/auth.py": "inferred_shared"}
+    assert inferred_b == {"app/auth.py": "exclusive", "app/models.py": "inferred_shared"}

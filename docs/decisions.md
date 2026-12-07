@@ -32,12 +32,12 @@ reason. Section numbers refer to the README.
 
 - **Idempotent re-claim (§6.4 rules).** When an agent claims again on the same branch, the paths merge into its existing active or stale claim on that branch, and the lease is extended. An exclusive mode is never downgraded to shared by a later claim. A different branch gets a separate claim.
 - **Stale claims.** The expire sweep runs at the start of every claim, check, verify and ledger call. A stale claim that overlaps a new claim is marked `abandoned`, and its owner gets a `claim_taken_over` notice. A stale claim with no overlap stays visible as `stale`.
-- **Protected paths with no approval.** A `pending_approval` claim row is written with `claim.approval_requested`. On approve, overlaps are re-checked at approval time. If an exclusive holder appeared meanwhile, the approval returns 409 instead of granting.
-- **`force` addresses a contested *attempt*.** No claim row exists for a contested claim (§6.4 says none is written), so the `claim.contested` event carries an `attempt_id`, and `POST /claims/{attempt_id}/force` grants that attempt.
-  - The overridden holders keep their claims and are notified.
-  - The forced claim records `forced_by`.
-  - Forcing twice returns the same claim.
+- **Protected patterns with no approval.** A `pending_approval` claim row is written with `claim.approval_requested`. On approve, overlaps are re-checked at approval time. If an exclusive holder appeared meanwhile, the pending claim is transitioned to `status = 'contested'` and committed, and approval returns 409.
+- **Contested claims and `force`.** Contested attempts are persisted in `claims` (`status = 'contested'`) and `claim_paths`, are ignored by active overlap checks, and return `claim_id` (also echoed as `attempt_id`). `POST /claims/{id}/force` transitions displaced overlapping `active` exclusive claims to `abandoned` (emitting `claim.abandoned` and `claim_taken_over` notices), then activates the contested claim with `forced_by` and a refreshed lease.
+  - Forcing twice returns the same claim (`already: true`).
   - Protected paths can never be forced (403).
+- **Default-branch and anti-squatting guardrails.** `claim()` rejects requests with HTTP 400 when `branch` is empty/detached or equals `default_branch`, and rejects `exclusive` claims on single-segment top-level directories (e.g. `src/`) or exceeding `max_exclusive_files` (default 25).
+- **Best-effort implicit Python dependencies.** On an `exclusive` claim with Python files, the analysis worker inspects local imports via `ast` in the mirror (outside any SQLite transaction) and attaches `inferred_shared` paths so contract/overlap notices reach dependents without altering explicit claim coverage in `verify` or `honesty`.
 - **Releasing another agent's claim.** This is admin-only (§16) and also works on stale claims ("release a stale claim", §12). The claim is marked `abandoned`, not `done`, because its owner wrote no handoff summary.
 - **Heartbeats.** Any request that names the agent (the `X-AVCS-Agent` header) counts as a heartbeat. A `claim.renewed` event is written only when the expiry moves forward by at least 60 s, so polling `inbox` does not flood the event log.
 - **Lease bounds.** A requested `lease_seconds` must be between 30 s and 7 days. Anything else is rejected with 422.
@@ -45,7 +45,7 @@ reason. Section numbers refer to the README.
 ## Identity and auth (§9, §16)
 
 - **Tokens.** One bearer token per human, created by `avcs-admin`. Only its SHA-256 hash is stored. Tokens are random 32-byte URL-safe strings, so a fast hash is enough (no password hashing needed).
-- **Agent sessions.** `POST /agents/session` upserts an agent on (project, human, tool, label) and returns `agent_id`. Agent-scoped calls send `X-AVCS-Agent: <agent_id>`, and the server checks that the agent belongs to the token's human.
+- **Agent sessions.** `POST /agents/session` upserts an agent on (project, human, tool, label) and returns `agent_id`. Agent-scoped calls send `X-Agent-Id: <agent_id>` (legacy `X-AVCS-Agent` is also accepted as an alias), and the server checks that the agent belongs to the token's human (403 otherwise). Clients cache `agent_id` in `.avcs/session.json` (added to `.gitignore` by `avcs init`), keyed by server/project/tool/label/token-tag.
   - `agent.session` events are throttled to one per agent per 10 minutes.
 - **`tool` is a free-form slug.** The server does not reference any specific tool (§3 principle 9). The clients send `AVCS_TOOL`, which defaults to `custom`.
 - **`label` defaults to the current branch name.** One human can run several agents of the same tool on different branches. Override it with `AVCS_AGENT_LABEL`.
@@ -56,11 +56,13 @@ reason. Section numbers refer to the README.
 
 ## Project config (§13.1)
 
-- **The server is authoritative for policy.** `.avcs/config.yml` in a target repo tells clients the server URL and project. Protected paths, `lease_seconds` and `require_claim` take effect only after an admin loads them with `avcs-admin add-project <id> --config .avcs/config.yml`.
-  - Reason: a client could otherwise remove protections by editing its own file.
-- **Protected patterns are literal files or directory prefixes**, compared with the same overlap rule as claims. The README examples are all of that form. Globs in the protected list are not supported.
+- **Syncing `.avcs/config.yml` policies.** Policies can be configured via `avcs-admin add-project --config` or pushed via `PUT /projects/{id}/policies` (`avcs init --sync` / `avcs config push`, open to any authenticated project human for self-serve setup).
+- **Protected patterns support concrete paths and gitignore globs** via `pathspec` (`GitIgnoreSpec`) on the server, and directory claims that are parent prefixes of protected paths (e.g. `.github/` over `.github/workflows/`) also require approval.
 
 ## Interface contracts and blast radius (§7)
+
+- **Rename blindspot (`old_symbol` / `new_symbol`).** `declare_interface_change` uses `old_symbol` (with `target`/`symbol_or_path` aliases on REST) for the pre-change name so mirror scans find callers even after renaming, plus optional `new_symbol` for notices and UI display.
+- **Piggybacked `unread_notices`.** All agent responses include `unread_notices` without marking them read; `avcs verify` prints a warning banner to `stderr` when unread notices exist.
 
 - **Symbol lookup.** For a dotted symbol `a.b.func` the name is the last segment, `func`.
   - Python files are counted if `ast` shows that they import or use the name.
@@ -87,10 +89,10 @@ reason. Section numbers refer to the README.
   - The refresh timer (`AVCS_MIRROR_REFRESH_SECONDS`) recomputes all pairs. The timer is throttled to one computation per pair per `AVCS_FORECAST_THROTTLE_SECONDS` (default 3).
   - `forecast.updated` is emitted only when a result changes.
 - **The forecast matrix lists every branch with an active claim.** Pairs not yet pushed are grey, and the UI states that only pushed branches are forecast.
-- **Honesty scope.** "Touched" means the files changed on the branch since the claim's `base_sha`, as §11.2 says.
-  - If that commit is not in the mirror, the merge base with the default branch is used instead.
-  - The score is computed on push, on release and on the refresh timer.
-  - Precision is per claim.
+- **Honesty scope.** "Touched" means the files changed on the branch using three-dot merge-base diff (`default_branch...branch`) in the mirror, so merging or rebasing `main` into a feature branch does not blame the agent for teammates' commits.
+  - Falls back to `base_sha..branch` only when `branch == default_branch` or `default_branch` merge-base is unavailable.
+  - The score is computed on push, on release, on the refresh timer, and via `POST /admin/sync`.
+  - Precision is per claim (ignoring `inferred_shared` paths).
   - The agent score is the mean over the agent's last 10 scored claims.
   - The UI words it as ledger accuracy, never as a verdict.
 

@@ -22,9 +22,11 @@ def touched_files(mirror: GitMirror, project_id: str, branch: str, base_sha: str
     if not mirror.has_branch(project_id, branch):
         return None
     head = f"refs/heads/{branch}"
+    if branch != default_branch and mirror.has_branch(project_id, default_branch):
+        default_ref = f"refs/heads/{default_branch}"
+        if mirror.merge_base(project_id, default_ref, head):
+            return mirror.changed_files_three_dot(project_id, default_ref, head)
     base = base_sha if mirror.commit_exists(project_id, base_sha) else None
-    if base is None and mirror.has_branch(project_id, default_branch):
-        base = mirror.merge_base(project_id, head, f"refs/heads/{default_branch}")
     if base is None:
         return None
     return mirror.changed_files(project_id, base, head)
@@ -49,7 +51,7 @@ def score_claim(ctx: ServiceContext, mirror: GitMirror, project_id: str, claim_i
         return None
     if touched is None:
         return None
-    claimed = [p.path for p in claim.paths]
+    claimed = [p.path for p in claim.paths if p.mode != "inferred_shared"]
     precision, undeclared = score(claimed, touched)
     with ctx.storage.write() as uow:
         now = ctx.now()
