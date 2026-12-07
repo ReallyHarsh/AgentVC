@@ -1,0 +1,13 @@
+<!-- avcs:begin (managed by `avcs init`; edit outside these markers) -->
+## AgentVCS protocol (mandatory)
+1. At the start of every task, call `get_ledger` (or run `avcs status`).
+2. Before editing any file, `claim` it with your intent. If the result is `contested`,
+   do NOT edit those paths. Work on something else or ask your human.
+3. If you change a function signature, API route or schema that others may use,
+   call `declare_interface_change` BEFORE you commit it.
+4. Call `inbox` every few steps and after pulling. Act on any notices.
+5. Push your branch regularly. When finished, `release` with a short summary of what changed.
+
+CLI equivalents: `avcs status`, `avcs claim <paths> -i "<intent>"`, `avcs check <paths>`,
+`avcs declare <symbol> --kind signature --before ... --after ...`, `avcs inbox`, `avcs release <claim_id> -s "<summary>"`.
+<!-- avcs:end -->

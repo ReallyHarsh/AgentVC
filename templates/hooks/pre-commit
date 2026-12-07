@@ -1,0 +1,12 @@
+#!/bin/sh
+# AgentVCS pre-commit hook (optional; installed by `avcs hooks install --pre-commit`).
+# Checks staged files. Fails soft when the server is unreachable.
+AVCS="{avcs_bin}"
+if [ ! -x "$AVCS" ] && ! command -v "$AVCS" >/dev/null 2>&1; then
+  AVCS=avcs
+fi
+if ! command -v "$AVCS" >/dev/null 2>&1 && [ ! -x "$AVCS" ]; then
+  echo "avcs: CLI not found; skipping AgentVCS verify" >&2
+  exit 0
+fi
+exec "$AVCS" verify --staged

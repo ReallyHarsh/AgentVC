@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "agentvcs": {
+        "type": "local",
+        "command": ["avcs-mcp"],
+        "environment": {"AVCS_TOOL": "opencode"}
+      }
+    }
+  }
+}
