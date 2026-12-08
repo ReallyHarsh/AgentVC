@@ -83,10 +83,12 @@ def test_dashboard_login_cookie_flow(world):
         assert "httponly" in cookie and "samesite=strict" in cookie
         page = client.get("/")
         assert page.status_code == 200 and "dashboard(&#34;demo&#34;, true)" in page.text
+        assert "cdn.jsdelivr.net" not in page.text
         assert "db/schema.sql" in page.text  # protected paths are marked
         # cookie auth also works for the JSON API the page uses
         assert client.get("/events?project=demo").status_code == 200
-        for asset in ("/static/app.js", "/static/reducer.js", "/static/style.css"):
+        for asset in ("/static/app.js", "/static/reducer.js", "/static/style.css",
+                      "/static/vendor/cytoscape.min.js", "/static/vendor/alpine.min.js"):
             assert client.get(asset).status_code == 200
         client.post("/logout")
         assert client.get("/", follow_redirects=False).status_code == 303

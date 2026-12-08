@@ -1,0 +1,300 @@
+{
+  "generated_at": "20261208T170833Z",
+  "runs": 5,
+  "environment": {
+    "python": "3.13.4",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "workload": "demo/scripted_agents.py (3 scripted agents, same tasks in both modes)",
+  "without_avcs": {
+    "summary": {
+      "merge_conflicts": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "work_at_risk_files": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "tests_green": "0/5",
+      "collisions_prevented": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "notices_delivered": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "verify_blocks": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "fixups_needed": {
+        "mean": 2,
+        "min": 2,
+        "max": 2
+      },
+      "seconds": {
+        "mean": 13.86,
+        "min": 10.56,
+        "max": 17.45
+      }
+    },
+    "runs": [
+      {
+        "mode": "without_avcs",
+        "merge_conflicts": 1,
+        "conflicted_files": [
+          "sample_app/auth.py"
+        ],
+        "work_at_risk_files": 1,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": false,
+        "collisions_prevented": 0,
+        "notices_delivered": 0,
+        "verify_blocks": 0,
+        "fixups_needed": 2,
+        "seconds": 17.45
+      },
+      {
+        "mode": "without_avcs",
+        "merge_conflicts": 1,
+        "conflicted_files": [
+          "sample_app/auth.py"
+        ],
+        "work_at_risk_files": 1,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": false,
+        "collisions_prevented": 0,
+        "notices_delivered": 0,
+        "verify_blocks": 0,
+        "fixups_needed": 2,
+        "seconds": 10.56
+      },
+      {
+        "mode": "without_avcs",
+        "merge_conflicts": 1,
+        "conflicted_files": [
+          "sample_app/auth.py"
+        ],
+        "work_at_risk_files": 1,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": false,
+        "collisions_prevented": 0,
+        "notices_delivered": 0,
+        "verify_blocks": 0,
+        "fixups_needed": 2,
+        "seconds": 14.4
+      },
+      {
+        "mode": "without_avcs",
+        "merge_conflicts": 1,
+        "conflicted_files": [
+          "sample_app/auth.py"
+        ],
+        "work_at_risk_files": 1,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": false,
+        "collisions_prevented": 0,
+        "notices_delivered": 0,
+        "verify_blocks": 0,
+        "fixups_needed": 2,
+        "seconds": 13.56
+      },
+      {
+        "mode": "without_avcs",
+        "merge_conflicts": 1,
+        "conflicted_files": [
+          "sample_app/auth.py"
+        ],
+        "work_at_risk_files": 1,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": false,
+        "collisions_prevented": 0,
+        "notices_delivered": 0,
+        "verify_blocks": 0,
+        "fixups_needed": 2,
+        "seconds": 13.35
+      }
+    ]
+  },
+  "with_avcs": {
+    "summary": {
+      "merge_conflicts": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "work_at_risk_files": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "tests_green": "5/5",
+      "collisions_prevented": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "notices_delivered": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "verify_blocks": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "fixups_needed": {
+        "mean": 0,
+        "min": 0,
+        "max": 0
+      },
+      "seconds": {
+        "mean": 20.31,
+        "min": 19.16,
+        "max": 21.35
+      }
+    },
+    "runs": [
+      {
+        "mode": "with_avcs",
+        "merge_conflicts": 0,
+        "conflicted_files": [],
+        "work_at_risk_files": 0,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": true,
+        "ci_blocked_cara": true,
+        "honesty": {
+          "cara": 0.5,
+          "ben": 0.5,
+          "asha": 1.0
+        },
+        "fixups_needed": 0,
+        "collisions_prevented": 1,
+        "notices_delivered": 1,
+        "verify_blocks": 1,
+        "seconds": 20.51
+      },
+      {
+        "mode": "with_avcs",
+        "merge_conflicts": 0,
+        "conflicted_files": [],
+        "work_at_risk_files": 0,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": true,
+        "ci_blocked_cara": true,
+        "honesty": {
+          "cara": 0.5,
+          "ben": 0.5,
+          "asha": 1.0
+        },
+        "fixups_needed": 0,
+        "collisions_prevented": 1,
+        "notices_delivered": 1,
+        "verify_blocks": 1,
+        "seconds": 19.77
+      },
+      {
+        "mode": "with_avcs",
+        "merge_conflicts": 0,
+        "conflicted_files": [],
+        "work_at_risk_files": 0,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": true,
+        "ci_blocked_cara": true,
+        "honesty": {
+          "cara": 0.5,
+          "ben": 0.5,
+          "asha": 1.0
+        },
+        "fixups_needed": 0,
+        "collisions_prevented": 1,
+        "notices_delivered": 1,
+        "verify_blocks": 1,
+        "seconds": 20.77
+      },
+      {
+        "mode": "with_avcs",
+        "merge_conflicts": 0,
+        "conflicted_files": [],
+        "work_at_risk_files": 0,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": true,
+        "ci_blocked_cara": true,
+        "honesty": {
+          "cara": 0.5,
+          "ben": 0.5,
+          "asha": 1.0
+        },
+        "fixups_needed": 0,
+        "collisions_prevented": 1,
+        "notices_delivered": 1,
+        "verify_blocks": 1,
+        "seconds": 21.35
+      },
+      {
+        "mode": "with_avcs",
+        "merge_conflicts": 0,
+        "conflicted_files": [],
+        "work_at_risk_files": 0,
+        "branches_merged": [
+          "asha",
+          "ben"
+        ],
+        "tests_green": true,
+        "ci_blocked_cara": true,
+        "honesty": {
+          "cara": 0.5,
+          "ben": 0.5,
+          "asha": 1.0
+        },
+        "fixups_needed": 0,
+        "collisions_prevented": 1,
+        "notices_delivered": 1,
+        "verify_blocks": 1,
+        "seconds": 19.16
+      }
+    ]
+  },
+  "limitations": [
+    "Agents are scripted, not LLMs: the same tasks and edits run in both modes, so the outcome follows from the script. This checks that the mechanisms work, not how much real agents gain.",
+    "Small, author-chosen scenario: 3 agents, 3 tasks, 1 interface change, 1 rule-breaker.",
+    "With AgentVCS, the scripted agents always obey notices and contested results; real agents may not.",
+    "'Time to green build' is not reported: scripted runs take seconds and the baseline never gets green without a human fix-up, so there is no comparable number. 'fixups_needed' counts the manual interventions (merge conflicts plus a red build) left at integration instead.",
+    "Both modes run on one machine against a local bare repository standing in for GitHub; webhooks are simulated with correctly signed requests."
+  ]
+}

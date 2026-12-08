@@ -98,3 +98,18 @@ All the work after `886bae3` is uncommitted on `feature/soham-contribution`.
   - Corrected the webhook missing-secret status code (503, not 401).
   - Documented that a private repo mirror needs server-side git credentials.
 - **Result of the final full run:** see `PROGRESS.md`.
+
+### Addendum fixes and offline readiness (2026-12-08, `feature/addendum-fixes`)
+- **Claim & policy fixes:**
+  - Persisted contested claims in `claims` (`status='contested'`) and updated `POST /claims/{id}/force` to abandon displaced overlapping active exclusive claims (`claim.abandoned` + `claim_taken_over` notices).
+  - Updated `POST /claims/{id}/approve` to transition conflicting pending claims to `status='contested'` and commit before returning `409 Conflict`.
+  - Added default-branch guardrail (`400` on `default_branch` or empty/detached HEAD) and anti-squatting guardrail (`400` on single-segment top-level exclusive directory claims or `> 25` files).
+  - Added `PUT /projects/{id}/policies` (authenticated human), `avcs init --sync`, `avcs config push`, and `pathspec` protected-pattern matching.
+- **Agent & analysis upgrades:**
+  - Accepted `X-Agent-Id` (primary) and `X-AVCS-Agent` (alias); cached sessions in `.avcs/session.json` (gitignored by `avcs init`); preferred `(project, branch, agent_id)` in `verify`.
+  - Piggybacked `unread_notices` on agent responses and printed an unread-notices banner in `avcs verify`.
+  - Added `old_symbol`/`new_symbol` support on contracts (`002_contract_new_symbol.sql`), best-effort `inferred_shared` Python import analysis (`deps` job), `merge-tree -z` parsing, three-dot `default_branch...branch` honesty diffs, `POST /admin/sync`, `avcs webhook simulate`, and `server.bootstrap` / `avcs bootstrap`.
+  - Added `tests/test_mcp_stdio.py` verifying raw JSON-RPC `stdout` hygiene.
+- **Offline dashboard & 5-run benchmark:**
+  - Vendored Cytoscape.js (`3.30.2`) and Alpine.js (`3.14.1`) into `web/static/vendor/` and removed CDN script tags from `web/templates/dashboard.html`.
+  - Ran `bench/run_benchmark.py --runs 5` (`benchmark-20261208T170833Z.*`): 0/5 green without AgentVCS vs 5/5 green with AgentVCS.

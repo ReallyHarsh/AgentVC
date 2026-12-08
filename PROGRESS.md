@@ -1,6 +1,6 @@
 # Progress
 
-As of 2026-12-07. All of this is uncommitted on `feature/soham-contribution`.
+As of 2026-12-08 (`feature/addendum-fixes`).
 
 **Rule used in this file:** "Verified" means it was actually run, either by an automated test or by
 hand, and the method is named. Anything else is listed under "Unverified" or "Not done".
@@ -9,13 +9,12 @@ hand, and the method is named. Anything else is listed under "Unverified" or "No
 
 | Check | Result |
 |---|---|
-| `python -m pytest` (12 test files) | **105 passed** in 192 s (Windows 11, Python 3.13.5, Git 2.51.0) |
+| `python -m pytest` (13 test files) | **116 passed** (Windows 11, Python 3.13.4, Git 2.51.0) |
 | `demo/sample_app` tests | 3 passed |
-| `compileall` and an unused-import scan | Clean |
-| Real `avcs-server` process | `/healthz` 200, unauthenticated `/ledger` 401, unsigned webhook 401, `/` redirects to login. Checked before the review changes. |
-| Wheel built and installed in a clean venv | Server, static files, MCP import and `avcs init` all work. Checked before the review changes; none of those changes touch packaging. |
-| Dashboard in a real browser | Live updates, blast graph, forecast matrix, honesty cards, replay, reconnect, and Force with the CSRF header. A POST without the header gets 403. |
-| Benchmark (`bench/run_benchmark.py --runs 3`) | Recorded in `bench/results/benchmark-20261207T162600Z.*`. Run before the review changes. |
+| `compileall` | Clean |
+| Offline dashboard assets | Cytoscape.js (`3.30.2`) and Alpine.js (`3.14.1`) vendored in `web/static/vendor/`; verified served at 200 with zero CDN links in `dashboard.html` |
+| Benchmark (`bench/run_benchmark.py --runs 5`) | Recorded in `bench/results/benchmark-20261208T170833Z.*` (5/5 green with AgentVCS, 0/5 without) |
+| Real `avcs-server` process & wheel build | Checked on `main` prior to `feature/addendum-fixes`; re-verify wheel/docker on Linux before stage |
 
 ## Completed and verified
 
@@ -79,16 +78,15 @@ hand, and the method is named. Anything else is listed under "Unverified" or "No
 - **The claimant is identified by branch name (§8.3).** Two agents on identically named branches (for example both on `main`) are treated as one claimant, and claims without a branch never count as "own" in verify.
 - **Paths are compared case-sensitively**, like Git. On case-insensitive file systems, `App.py` and `app.py` are different claims.
 - **Blast radius is name matching ("likely impact")**, computed once when the contract is declared.
-- **The dashboard loads Alpine.js and Cytoscape.js from a CDN** with pinned versions but no SRI hashes. The demo machine needs internet access.
+- **Dashboard assets are vendored locally** under `web/static/vendor/` so the UI works offline without internet access.
 - **Sessions.** The SSE stream does not re-check the token after a rotation until the client reconnects, and logging out deletes the cookie without revoking the token.
 - **Write serialization.** Every agent call takes a short SQLite write transaction, because it is also the heartbeat. That is fine at hackathon scale and serialized under load.
 - **Webhook redeliveries are not de-duplicated** by delivery id. The handlers are idempotent, so a replay changes nothing.
 
 ## Next steps
 
-1. Review this branch, then commit it (on your approval).
+1. Merge `feature/addendum-fixes` into `main`.
 2. Run one real two-tool session (for example Claude Code and Codex) and record the results in `docs/tool_integration.md`.
 3. Build and run the Docker image on a machine with Docker, and record the result.
 4. After merging to `main`, run the GitHub Action on a test PR and point a real webhook at the server.
 5. Record the backup demo video (checklist in `docs/demo_runbook.md`).
-6. Optional: add SRI hashes to the CDN scripts, or vendor them, so the demo works offline.
