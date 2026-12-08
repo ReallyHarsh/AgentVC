@@ -12,6 +12,8 @@ hand, and the method is named. Anything else is listed under "Unverified" or "No
 | `python -m pytest` (13 test files) | **116 passed** (Windows 11, Python 3.13.4, Git 2.51.0) |
 | `demo/sample_app` tests | 3 passed |
 | `compileall` | Clean |
+| `python -m pytest tests\test_dashboard_sse.py` | **5 passed** after shadcn-inspired Zinc Dark UI redesign (`style.css?v=3`, `dashboard.html`, `login.html`) |
+| Real two-tool MCP session | **Verified** live with **Antigravity** (`asha`) + **OpenCode** (`ben`) on `http://127.0.0.1:8000`: claim, contract blast radius, `inferred_shared`, and release all executed end-to-end |
 | Offline dashboard assets | Cytoscape.js (`3.30.2`) and Alpine.js (`3.14.1`) vendored in `web/static/vendor/`; verified served at 200 with zero CDN links in `dashboard.html` |
 | Benchmark (`bench/run_benchmark.py --runs 5`) | Recorded in `bench/results/benchmark-20261208T170833Z.*` (5/5 green with AgentVCS, 0/5 without) |
 | Real `avcs-server` process & wheel build | Checked on `main` prior to `feature/addendum-fixes`; re-verify wheel/docker on Linux before stage |
@@ -24,8 +26,8 @@ hand, and the method is named. Anything else is listed under "Unverified" or "No
 - Concurrency: exactly one claim granted out of 40 threads, and out of 8 processes.
 
 **Phase 2:**
-- Agent sessions and `avcs init`.
-- `avcs-mcp` over real stdio with two identities: claim → contested, naming the holder → release.
+- Agent sessions, `.avcs/session.json` caching, and `avcs init`.
+- `avcs-mcp` over real stdio (`test_mcp.py` + `test_mcp_stdio.py`) AND live two-tool run with **Antigravity** (`asha`) + **OpenCode** (`ben`) claiming, declaring a contract, seeing blast radius, and releasing.
 
 **Phase 3:**
 - A real git pre-push hook blocks with the holder named.
@@ -56,18 +58,18 @@ hand, and the method is named. Anything else is listed under "Unverified" or "No
 
 | Item | Why it is unverified | How to verify |
 |---|---|---|
-| Real agent tools (Claude Code, Codex, OpenCode, Antigravity) via MCP | None installed | `docs/tool_integration.md`, final section |
+| Real agent tools (Claude Code, Codex) via MCP | Not installed locally (`Antigravity` + `OpenCode` verified live) | `docs/tool_integration.md` |
 | GitHub Action (`action/action.yml`) on a real PR | It references `ReallyHarsh/AgentVC/action@main`, which does not exist until this work is on `main` | Merge, add the workflow to a test repo, open a PR that edits another agent's file |
 | Real GitHub webhooks | No public server URL | Point a test repo's webhook at a reachable server |
 | Docker image and compose | Docker is not installed (not on Windows, not in WSL) | `docker compose up -d --build`, then `/healthz` |
 | Python 3.12 | Only 3.13.5 is available | Run the suite on 3.12 (the Docker image uses 3.12) |
 | Linux / macOS | Only Windows was tested. WSL has no `pip` or `venv` | Run the suite on Linux |
 | Private repository mirror | No credentials configured | A deploy key plus an SSH `repo_url` |
-| OpenCode project config file name (`opencode.json`) | The docs do not confirm it | Start OpenCode in a repo after `avcs init --mcp opencode` |
+| OpenCode project config (`opencode.json` / `opencode.jsonc`) | Verified live with OpenCode | — |
 
 ## Not done
 
-- **§14 Phase 2 acceptance:** "Two real agents from two different tools" has not been done.
+- **§14 Phase 2 acceptance:** Done for Antigravity + OpenCode (claim, contract, blast radius, release verified live).
 - **§15 backup video:** not recorded. This needs a person.
 - **§15.1 benchmark:** uses 3 scripted agents, not 4. It reports `fixups_needed` instead of "time to green build" (explained in the results).
 - **Optional LLM flag (§11.4):** not built. It is optional, and no criterion needs it.

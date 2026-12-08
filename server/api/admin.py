@@ -26,6 +26,20 @@ def list_projects(_: Caller = Depends(current_human), ctx: ServiceContext = Depe
         return [{"id": p.id, "repo_url": p.repo_url, "default_branch": p.default_branch} for p in uow.projects.list()]
 
 
+@router.get("/projects/{project_id}/policies", tags=["admin"])
+def get_policies(project_id: str, _: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
+    with ctx.storage.read() as uow:
+        project = project_service.get_project(uow, project_id)
+        return {
+            "project": project.id,
+            "require_claim": project_service.require_claim(project),
+            "protected": project_service.protected_patterns(uow, project_id),
+            "max_exclusive_paths": project_service.max_exclusive_files(project),
+            "disallow_top_level_dir_exclusive": project_service.disallow_top_level_dir_exclusive(project),
+            "lease_seconds": project_service.lease_seconds(project),
+        }
+
+
 @router.put("/projects/{project_id}/policies", tags=["admin"])
 def put_policies(project_id: str, body: PolicySyncRequest, _: Caller = Depends(current_human),
                  ctx: ServiceContext = Depends(get_ctx)):

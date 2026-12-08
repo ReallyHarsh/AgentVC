@@ -13,13 +13,15 @@ from server.services import claim_service
 from server.services.claim_service import ClaimInput
 
 
-def _read_events(url, headers, want, timeout=15.0):
+def _read_events(url, headers, want, timeout=15.0, connected: threading.Event | None = None):
     """Read SSE events until `want` events arrive."""
     got = []
     with httpx.Client(timeout=timeout) as client:
         with client.stream("GET", url, headers=headers) as resp:
             assert resp.status_code == 200
             assert resp.headers["content-type"].startswith("text/event-stream")
+            if connected is not None:
+                connected.set()
             event = {}
             for line in resp.iter_lines():
                 if line.startswith("id: "):
@@ -41,14 +43,15 @@ def test_stream_delivers_new_events_and_resumes_from_last_event_id(world, live):
     auth = {"Authorization": f"Bearer {world.tokens['asha']}"}
     start = world.events()[-1].seq
     results = {}
+    connected = threading.Event()
 
     def reader():
-        results["live"] = _read_events(f"{live.url}/stream?project={world.project}", auth, want=2)
+        results["live"] = _read_events(f"{live.url}/stream?project={world.project}", auth, want=2,
+                                       connected=connected)
 
     t = threading.Thread(target=reader)
     t.start()
-    import time
-    time.sleep(1.0)  # let the stream connect, then create events
+    assert connected.wait(timeout=10), "SSE stream did not connect in time"
     claim_service.claim(world.ctx, a, ClaimInput(paths=["x.py"], intent="i", branch="b1"))
     claim_service.claim(world.ctx, b, ClaimInput(paths=["x.py"], intent="j", branch="b2"))
     t.join(20)
@@ -113,3 +116,54 @@ def test_cookie_auth_state_changes_need_csrf_header(world):
     with TestClient(app) as client:
         auth = {"Authorization": f"Bearer {world.tokens['root']}"}
         assert client.post(f"/claims/{attempt}/force", headers=auth).json()["already"] is True
+
+
+def test_dashboard_admin_notice_policies_and_sync(world):
+    world.human("root", admin=True)
+    a = world.agent("asha", "antigravity", label="feat-a")
+    app = create_app(ctx=world.ctx, inline_analysis=True)
+
+    # Non-admin member cannot send agent notice and sees isAdmin=false on dashboard
+    with TestClient(app) as member_client:
+        member_client.post("/login", json={"token": world.tokens["asha"]})
+        page = member_client.get("/")
+        assert 'dashboard("demo", false' in page.text or "dashboard(&#34;demo&#34;, false" in page.text
+        assert member_client.post(
+            f"/agents/{a.agent_id}/notice",
+            json={"message": "hi"},
+            headers={"X-AVCS-CSRF": "1"},
+        ).status_code == 403
+
+    # Admin cookie flow: send notice to agent, get/put policies, trigger sync
+    with TestClient(app) as admin_client:
+        admin_client.post("/login", json={"token": world.tokens["root"]})
+        page = admin_client.get("/")
+        assert "Live Demo Presenter Checklist" in page.text
+        assert "Send notice" in page.text
+
+        # Missing CSRF header -> 403
+        assert admin_client.post(f"/agents/{a.agent_id}/notice", json={"message": "Pause auth"}).status_code == 403
+        sent = admin_client.post(
+            f"/agents/{a.agent_id}/notice",
+            json={"message": "Pause auth"},
+            headers={"X-AVCS-CSRF": "1"},
+        )
+        assert sent.status_code == 200
+        assert sent.json()["payload"]["message"] == "Pause auth"
+
+        pol = admin_client.get("/projects/demo/policies").json()
+        assert pol["max_exclusive_paths"] == 25
+        upd = admin_client.put(
+            "/projects/demo/policies",
+            json={"require_claim": True, "protected": ["*.lock"]},
+            headers={"X-AVCS-CSRF": "1"},
+        )
+        assert upd.status_code == 200 and upd.json()["require_claim"] is True
+
+        sync = admin_client.post("/admin/sync?project=demo", json={}, headers={"X-AVCS-CSRF": "1"})
+        assert sync.status_code == 200 and sync.json()["ok"] is True
+
+    # Agent receives the admin notice in inbox
+    from server.services import notice_service
+    inbox = notice_service.inbox(world.ctx, a)
+    assert len(inbox) == 1 and "Pause auth" in inbox[0]["payload"]["summary"]

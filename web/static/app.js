@@ -23,6 +23,11 @@ async function api(path, options) {
 }
 
 function dashboard(project, isAdmin) {
+  let pol = {};
+  try {
+    const el = document.getElementById("avcs-policy");
+    if (el) pol = JSON.parse(el.textContent || "{}");
+  } catch (err) { pol = {}; }
   return {
     project, isAdmin,
     events: [],
@@ -33,6 +38,18 @@ function dashboard(project, isAdmin) {
     now: Date.now(),
     agentStats: {},
     message: "",
+    showPolicies: false,
+    showDemo: false,
+    syncing: false,
+    noticeOpen: {},
+    noticeDrafts: {},
+    copiedStep: null,
+    policyForm: {
+      require_claim: Boolean(pol.require_claim),
+      disallow_top_level_dir_exclusive: pol.disallow_top_level_dir_exclusive !== false,
+      max_exclusive_paths: Number(pol.max_exclusive_paths || 25),
+      protected_text: (pol.protected || []).join("\n"),
+    },
     _graph: null,
     _graphKey: null,
 
@@ -186,6 +203,128 @@ function dashboard(project, isAdmin) {
     release(c) { this.act(`/claims/${c.id}/release`, `Release ${c.human}'s claim ${c.id}`); },
     approve(c) { this.act(`/claims/${c.id}/approve`, `Approve ${c.human}'s protected claim ${c.id}`); },
     force(f) { this.act(`/claims/${f.claim_id || f.attempt_id}/force`, `Force the contested claim ${f.claim_id || f.attempt_id}`); },
+    async syncMirror() {
+      this.syncing = true;
+      try {
+        const res = await api(`/admin/sync?project=${encodeURIComponent(this.project)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: "{}",
+        });
+        const info = (res.projects && res.projects[0]) || {};
+        this.message = info.error
+          ? `Sync warning: ${info.error}`
+          : `Synced mirror: ${info.forecast_pairs || 0} forecast pair(s), ${info.honesty_claims || 0} honesty score(s)`;
+      } catch (err) { this.message = `Sync failed: ${err.message}`; }
+      finally { this.syncing = false; }
+    },
+    async savePolicies() {
+      const protectedList = this.policyForm.protected_text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      try {
+        const res = await api(`/projects/${encodeURIComponent(this.project)}/policies`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify({
+            require_claim: Boolean(this.policyForm.require_claim),
+            disallow_top_level_dir_exclusive: Boolean(this.policyForm.disallow_top_level_dir_exclusive),
+            max_exclusive_paths: Number(this.policyForm.max_exclusive_paths || 25),
+            protected: protectedList,
+          }),
+        });
+        this.policyForm.protected_text = (res.protected || []).join("\n");
+        this.message = `Saved policies (require_claim=${res.require_claim}, protected=${res.protected.length})`;
+      } catch (err) { this.message = `Save policies failed: ${err.message}`; }
+    },
+    toggleNotice(agentId) {
+      this.noticeOpen[agentId] = !this.noticeOpen[agentId];
+    },
+    async sendNotice(a) {
+      const text = (this.noticeDrafts[a.id] || "").trim();
+      if (!text) return;
+      try {
+        await api(`/agents/${encodeURIComponent(a.id)}/notice`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify({ message: text, kind: "info" }),
+        });
+        this.noticeDrafts[a.id] = "";
+        this.noticeOpen[a.id] = false;
+        this.message = `Sent notice to ${a.human} (${a.tool})`;
+      } catch (err) { this.message = `Send notice failed: ${err.message}`; }
+    },
+    async copyPrompt(id, text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        this.copiedStep = id;
+        setTimeout(() => { if (this.copiedStep === id) this.copiedStep = null; }, 1500);
+      } catch (err) { this.message = "Clipboard blocked by browser; select and copy manually."; }
+    },
+    get demoStages() {
+      const agentsCount = this.agentList.length;
+      const hasClaim = Object.keys(this.state.claims).length > 0;
+      const hasContested = Object.keys(this.state.contested).length > 0;
+      const latestContract = this.contract;
+      const hasBlast = Boolean(latestContract && latestContract.blast && latestContract.blast.files && latestContract.blast.files.length);
+      const hasVerifyOrDrift = this.state.feed.some((f) => f.type === "verify.failed" || f.type === "drift.detected");
+      const hasDone = Object.values(this.state.claims).some((c) => c.status === "done");
+      const raw = [
+        {
+          id: "setup",
+          title: "1. Connect Two Agent Tools",
+          done: agentsCount >= 2,
+          who: "Antigravity + OpenCode",
+          detail: `${agentsCount}/2 agent session(s) connected.`,
+          prompt: "Check the AgentVCS ledger and tell me what claims or contracts currently exist.",
+        },
+        {
+          id: "claim",
+          title: "2. Claim Before Editing",
+          done: hasClaim,
+          who: "Antigravity (asha / feat-asha)",
+          detail: "Claim sample_app/auth.py and sample_app/user.py exclusively (do not release yet).",
+          prompt: "Claim sample_app/auth.py and sample_app/user.py exclusively via AgentVCS to refactor get_current_user to take FastAPI Request, then pause before releasing.",
+        },
+        {
+          id: "contested",
+          title: "3. Collision Prevented (Contested)",
+          done: hasContested,
+          who: "OpenCode (ben / feat-ben)",
+          detail: "Try claiming sample_app/auth.py -> contested! Then pivot to sample_app/tasks.py + shared auth.py.",
+          prompt: "Check AgentVCS, try to claim sample_app/auth.py exclusively to add token checks. If contested, tell me who holds it and claim sample_app/tasks.py (exclusive) plus sample_app/auth.py (shared) instead.",
+        },
+        {
+          id: "blast",
+          title: "4. Interface Contract & Blast Radius",
+          done: hasBlast,
+          who: "Antigravity -> OpenCode",
+          detail: "Declare get_current_user change with old_symbol, commit & push feat-asha; OpenCode checks inbox.",
+          prompt: "Declare an interface change via AgentVCS with old_symbol='sample_app.auth.get_current_user' and new_symbol='get_current_user', before='get_current_user(token: str) -> User', after='get_current_user(request: Request) -> User', then commit and push feat-asha.",
+        },
+        {
+          id: "enforce",
+          title: "5. Hook / Policy Enforcement",
+          done: hasVerifyOrDrift,
+          who: "Verify / Drift",
+          detail: "Edit an unclaimed file or another agent's file and push to trigger avcs verify or drift detection.",
+          prompt: "Check your AgentVCS inbox, adapt sample_app/tasks.py to Request, also edit sample_app/models.py to add due: str | None = None, commit, and push feat-ben.",
+        },
+        {
+          id: "integrate",
+          title: "6. Release, Forecast & Replay",
+          done: hasDone,
+          who: "Admin / Replay Bar",
+          detail: "Release claims (or simulate PR merge webhook), inspect Forecast Matrix, and scrub Replay Bar.",
+          prompt: "Release your active AgentVCS claim with a summary of the changes.",
+        },
+      ];
+      let foundActive = false;
+      return raw.map((s) => {
+        let status = "pending";
+        if (s.done) status = "done";
+        else if (!foundActive) { status = "active"; foundActive = true; }
+        return Object.assign({}, s, { status });
+      });
+    },
     async logout() { await fetch("/logout", { method: "POST" }); window.location = "/login"; },
 
     // ---- blast-radius graph ----
@@ -214,14 +353,14 @@ function dashboard(project, isAdmin) {
         container: el, elements, userZoomingEnabled: false,
         layout: { name: "breadthfirst", directed: true, roots: ["contract"], spacingFactor: 1.1, padding: 50 },
         style: [
-          { selector: "node", style: { label: "data(label)", color: "#f5f7fa", "font-size": 15,
-            "text-valign": "bottom", "text-margin-y": 6, "background-color": "#5b6b84", width: 26, height: 26 } },
-          { selector: 'node[type="contract"]', style: { "background-color": "#ff5c7a", shape: "diamond", width: 40, height: 40 } },
-          { selector: 'node[type="unclaimed"]', style: { "background-color": "#8a94a6", shape: "round-rectangle" } },
-          { selector: 'node[type="file"]', style: { "background-color": "#ffd166", shape: "round-rectangle" } },
-          { selector: 'node[type="agent"]', style: { "background-color": "data(color)", width: 34, height: 34 } },
-          { selector: "edge", style: { width: 2, "line-color": "#46536b", "target-arrow-shape": "triangle",
-            "target-arrow-color": "#46536b", "curve-style": "bezier" } },
+          { selector: "node", style: { label: "data(label)", color: "#e4e4e7", "font-size": 12,
+            "text-valign": "bottom", "text-margin-y": 6, "background-color": "#52525b", width: 22, height: 22 } },
+          { selector: 'node[type="contract"]', style: { "background-color": "#f43f5e", shape: "diamond", width: 34, height: 34 } },
+          { selector: 'node[type="unclaimed"]', style: { "background-color": "#71717a", shape: "round-rectangle" } },
+          { selector: 'node[type="file"]', style: { "background-color": "#f59e0b", shape: "round-rectangle" } },
+          { selector: 'node[type="agent"]', style: { "background-color": "data(color)", width: 28, height: 28 } },
+          { selector: "edge", style: { width: 1.5, "line-color": "#3f3f46", "target-arrow-shape": "triangle",
+            "target-arrow-color": "#52525b", "curve-style": "bezier" } },
         ],
       });
     },

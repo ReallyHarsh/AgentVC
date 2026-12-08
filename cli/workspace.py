@@ -13,7 +13,6 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-import pathspec
 import yaml
 
 from server.services.paths import InvalidPath, normalize_path
@@ -209,6 +208,8 @@ def expand_paths(raw_paths: list[str], root: Path, cwd: Path | None = None) -> l
     for raw in raw_paths:
         rel = to_repo_relative(raw, root, cwd)
         if GLOB_CHARS & set(rel):
+            import pathspec
+
             if files is None:
                 files = _tracked_files(root)
             spec = pathspec.GitIgnoreSpec.from_lines([rel])

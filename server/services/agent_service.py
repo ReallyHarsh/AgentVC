@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from server.services import event_service, lease_service, project_service
+from server.services import event_service, lease_service, notice_service, project_service
 from server.services.common import (
     Caller, Forbidden, Invalid, NotFound, ServiceContext, add_seconds, new_id,
 )
@@ -80,3 +80,23 @@ def list_agents(ctx: ServiceContext, project_id: str) -> list[dict[str, Any]]:
                 "undeclared_recent": sorted({f for r in records for f in r.undeclared}),
             })
         return out
+
+
+def send_notice(ctx: ServiceContext, caller: Caller, agent_id: str, message: str,
+                kind: str = "info") -> dict[str, Any]:
+    """Admin: send a direct notice to an agent's inbox from the dashboard."""
+    if not caller.is_admin:
+        raise Forbidden("sending agent notices requires an admin")
+    clean = message.strip()
+    if not clean:
+        raise Invalid("message is required")
+    with ctx.storage.write() as uow:
+        agent = uow.agents.get(agent_id)
+        if agent is None:
+            raise NotFound(f"agent {agent_id} not found")
+        notice = notice_service.create(
+            uow, ctx.now(), agent.project_id, agent.id, kind,
+            f"[admin {caller.human_name}] {clean}",
+            {"from_admin": caller.human_name, "message": clean},
+        )
+        return notice_service.notice_dict(notice)

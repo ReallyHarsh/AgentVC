@@ -1,10 +1,8 @@
 # Agent tool integration
 
-**Status: the configuration below was checked against each tool's official documentation on
-2026-12-07. None of it has been tested end to end with the real tool**, because none of these
-agent CLIs is installed on the development machine. The README's Phase 2 acceptance criterion
-("two real agents from two different tools complete a claim, an edit and a release through MCP")
-is therefore **not yet met**. The procedure for closing that gap is at the end of this file.
+**Status:**
+- **Verified end-to-end with real tools (2026-12-08):** **Antigravity** (`.agents/mcp_config.json`) and **OpenCode** (`opencode.json` / `opencode.jsonc`) connected to a live local `avcs-server` over stdio MCP (`avcs-mcp.exe`), executed `get_ledger`, `claim`, `declare_interface_change` (with blast-radius detection of unclaimed `sample_app/tasks.py` and `inferred_shared` Python deps), and `release`.
+- **Configured per docs (not yet run with real CLI binaries):** **Claude Code** and **OpenAI Codex CLI** (verified via protocol tests in `tests/test_mcp.py` and `tests/test_mcp_stdio.py`).
 
 What *was* tested:
 - `avcs-mcp` was launched as a real stdio subprocess by the official MCP Python client (`tests/test_mcp.py`). Two identities ran it, with `AVCS_TOOL=codex` and `AVCS_TOOL=claude_code`.
@@ -62,7 +60,8 @@ The rules text (README §8.1) is written into `AGENTS.md` and `CLAUDE.md` betwee
 ## OpenCode
 
 - **Sources:** https://opencode.ai/docs/mcp-servers/ and https://opencode.ai/docs/rules/
-- **MCP config:** the docs page shows the V2 shape: `mcp.servers.<name>` with `type: "local"`, `command` as an array, and `environment`, not `env`. Written by `avcs init --mcp opencode` to `opencode.json` at the repo root:
+- **MCP config:** project config `opencode.json` (or `opencode.jsonc`, both observed working in OpenCode):
+  `mcp.servers.<name>` with `type: "local"`, `command` as an array, and `environment`, not `env`. Written by `avcs init --mcp opencode` to `opencode.json` at the repo root:
 
   ```json
   {"$schema": "https://opencode.ai/config.json",
@@ -72,7 +71,7 @@ The rules text (README §8.1) is written into `AGENTS.md` and `CLAUDE.md` betwee
 
   Equivalent CLI: `opencode mcp add agentvcs --env AVCS_TOOL=opencode -- avcs-mcp`. It writes to the project configuration.
 - **Rules file:** `AGENTS.md`. In a directory without one, OpenCode falls back to `CLAUDE.md`.
-- **Not confirmed:** the exact project config file name. The docs show `opencode.jsonc` in examples and link to a config page that was not read. The docs also say older (pre-V2) OpenCode versions place servers directly under `mcp`. If OpenCode does not pick up the server, run the `opencode mcp add` command above instead.
+- **Verified (2026-12-08):** OpenCode loaded the `agentvcs` MCP server from `opencode.json` / `opencode.jsonc` when pointing `command` to `avcs-mcp.exe` (with `AVCS_TOKEN` in `environment` when running multiple identities on one machine), ran `get_ledger`, `claim`, and `declare_interface_change`, and honored `unclaimed_files` from the blast-radius report.
 
 ## Google Antigravity
 
@@ -85,7 +84,7 @@ The rules text (README §8.1) is written into `AGENTS.md` and `CLAUDE.md` betwee
 
   Equivalent CLI: `agy mcp add -e AVCS_TOOL=antigravity agentvcs -- avcs-mcp`.
 - **Rules file:** `AGENTS.md` or `GEMINI.md` in the workspace and its parents, `.agents/rules/*.md`, and global files under `~/.gemini/`. `avcs init` writes `AGENTS.md`, which Antigravity reads. No `GEMINI.md` is written.
-- **Not documented:** whether Antigravity reads `CLAUDE.md`. That does not matter here, because `AGENTS.md` is present.
+- **Verified (2026-12-08):** Antigravity connected to `avcs-mcp.exe` via `.agents/mcp_config.json`, registered `asha (antigravity)`, claimed `sample_app/auth.py` + `sample_app/user.py`, declared the `get_current_user` contract, and released with summary.
 
 ## Tools without MCP
 

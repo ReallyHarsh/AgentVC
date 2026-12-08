@@ -7,14 +7,21 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <form class="login" id="login">
-    <h1>AgentVCS</h1>
-    <p class="tag">Air-traffic control for AI coding agents.</p>
-    <label for="token">Personal token (from your admin)</label>
-    <input id="token" type="password" autocomplete="off" required minlength="8">
-    <button type="submit">Open dashboard</button>
-    <p id="error" class="msg"></p>
-  </form>
+  <div class="login-shell">
+    <form class="login" id="login">
+      <div class="brand" style="margin-bottom:10px;">
+        <div class="brand-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+        </div>
+        <h1>AgentVCS</h1>
+      </div>
+      <p class="tag">Air-traffic control for AI coding agents.</p>
+      <label for="token">Personal token (from your admin)</label>
+      <input id="token" type="password" autocomplete="off" placeholder="avcs_..." required minlength="8">
+      <button class="primary" type="submit">Open dashboard</button>
+      <p id="error" class="msg" style="margin-top:10px;"></p>
+    </form>
+  </div>
   <script>
     document.getElementById("login").addEventListener("submit", async (ev) => {
       ev.preventDefault();

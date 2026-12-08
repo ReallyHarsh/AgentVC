@@ -99,6 +99,11 @@ class PolicySyncRequest(_Req):
     lease_seconds: int | None = Field(default=None, ge=30, le=7 * 24 * 3600)
 
 
+class AdminNoticeRequest(_Req):
+    message: str = Field(min_length=1, max_length=2000)
+    kind: Literal["info", "contract_change", "claim_overlap", "claim_taken_over", "approval"] = "info"
+
+
 class DecisionRequest(_Req):
     text: str = Field(min_length=1, max_length=4000)
 

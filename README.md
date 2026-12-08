@@ -1,701 +1,295 @@
-# AgentVCS: Project Brief and Architecture
+# AgentVCS
 
-> Read this entire document before writing any code. It is the source of truth for scope, architecture, data model, APIs, build order and acceptance criteria. Where it states a default, use the default instead of asking. Where it says "open decision", pick the stated default and note it in `docs/decisions.md`.
+**Air-traffic control for AI coding agents.**
 
----
+AgentVCS is a shared **intent ledger, contract-notification, and enforcement layer** that sits on top of Git. It coordinates multiple developers' AI coding agents (Antigravity, OpenCode, Claude Code, Codex, or shell agents) working on the same repository—stopping overlapping edits before duplicate work happens, computing interface blast radius before breaking changes land, and enforcing claims via local Git hooks and CI.
 
-## 0. How you (the coding agent) should work
-
-1. **Build in the phase order in section 14.** Do not start a later phase until the earlier phase's acceptance criteria pass.
-2. **Test the claim engine first and hardest.** It is the part that must be correct. Write tests before or alongside the code.
-3. **Respect the non-goals (section 2).** Do not add features that are not listed, even if they seem useful.
-4. **Keep three seams clean** so the project can grow past the hackathon: the storage layer (repository interfaces), the analyzers (pluggable classes), and the agent-facing protocol (REST/MCP/CLI all call the same service layer).
-5. **Prefer boring, reliable solutions.** This is demoed live. A feature that works every time beats a clever one that works most of the time.
-6. **Small commits, descriptive messages, one concern per commit.** Run the test suite before every commit.
-7. **Do not invent facts about external tools.** For MCP client configuration of Claude Code, Codex, OpenCode and Antigravity, check each tool's current documentation before writing config templates, and record what you verified in `docs/tool_integration.md`. Only claim support for tools that have been tested end to end.
-8. If something in this brief is ambiguous or contradictory, choose the simplest interpretation, record it in `docs/decisions.md`, and continue.
+> **Core rule:** Git holds your code; AgentVCS holds **intent** (claims, interface contracts, notices, decisions, and an event-sourced log). The server never stores source code or executes repository code.
 
 ---
 
-## 1. Project overview
+## Table of Contents
 
-**Name:** AgentVCS
-**Tagline:** Air-traffic control for AI coding agents.
-
-### 1.1 Problem
-
-Our college technical chapter builds projects where several people work on the same repository, each using AI coding agents (Claude Code, Codex, OpenCode, Antigravity). The agents are independent and unaware of one another. This causes:
-
-- Two agents editing the same files or modules at the same time.
-- One agent changing a function signature, API route or schema that another agent's code depends on.
-- Agents building on outdated assumptions about code that has since changed.
-- Painful, late integration: conflicts are discovered at merge time, after hours of wasted work.
-- No shared visibility into what each agent is doing or intends to do.
-
-Git detects textual conflicts at merge time. It does not know agent intent, it does not warn early, and it cannot see semantic breakage (a renamed function with an unchanged caller merges cleanly and breaks the build).
-
-### 1.2 Solution
-
-AgentVCS is a **shared claims ledger plus enforcement and analysis layer that sits on top of Git**.
-
-- Before editing, an agent **claims** the files it will touch, stating its intent. The server arbitrates claims atomically, so everyone knows what to touch and what not to touch.
-- Agents declare **interface contracts** when they change something others may call. The server computes the blast radius and notifies affected agents.
-- **Enforcement** happens at three layers: instructions (soft), MCP/CLI (cooperative), and Git hooks/CI (hard), so the system stays trustworthy even when an agent ignores its instructions.
-- **Analysis** features add visible intelligence: a live merge-conflict forecast between active branches, a claim-honesty score per agent, and a replayable event timeline.
-- A **live dashboard** shows the whole picture.
-
-**Core principle:** the ledger holds *intent*, Git holds *code*. The server never stores source code, only claims, contracts and events about it.
-
-### 1.3 Context
-
-- Internal tool for the chapter first, hackathon proof of concept second, possible full-scale project afterwards.
-- Because it is internal, we can **mandate cooperation** (rules files, MCP, hooks). We do not need to support fully hostile or unaware agents, but hard enforcement exists as a backstop.
-- Team members work on separate machines against a **shared GitHub repository** with branches and pull requests.
-
-### 1.4 Hackathon constraints
-
-- Roughly 72 hours, small team.
-- Must produce a reliable live demo with real agents from at least two different tools.
-- A scripted-agent fallback and a recorded backup demo are required (real LLM agents are unpredictable on stage).
+- [How the System Works](#how-the-system-works)
+- [Prerequisites](#prerequisites)
+- [Running the Server](#running-the-server)
+  - [Option 1: Local Python Setup](#option-1-local-python-setup)
+  - [Option 2: Docker & Compose (VPS / Production)](#option-2-docker--compose-vps--production)
+  - [Server Environment Variables](#server-environment-variables)
+- [Registering Users & Projects (`avcs-admin` / `avcs bootstrap`)](#registering-users--projects-avcs-admin--avcs-bootstrap)
+- [Connecting a Repository & AI Agents](#connecting-a-repository--ai-agents)
+- [Using the Dashboard](#using-the-dashboard)
+- [GitHub CI & Webhooks](#github-ci--webhooks)
+- [Quick Scripted Demo & Benchmark](#quick-scripted-demo--benchmark)
+- [Running the Test Suite](#running-the-test-suite)
+- [Documentation Index](#documentation-index)
 
 ---
 
-## 2. Scope
+## How the System Works
 
-### 2.1 Core (must ship)
+```text
+  Developer Machine (Antigravity / OpenCode / Claude Code / Codex / Shell)
+  ├── Soft layer:  AGENTS.md / CLAUDE.md protocol (written by `avcs init`)
+  ├── Coop layer:  avcs-mcp (stdio MCP)  or  avcs CLI  --> Bearer + X-Agent-Id
+  └── Hard layer:  .git/hooks/pre-push (& pre-commit)  --> `avcs verify`
+                                       |
+                                       v
+  +------------------------ FastAPI Server (server/main.py) ------------------------+
+  |  server/api/*         Thin REST routes + Pydantic validation + CSRF/Bearer auth |
+  |  server/services/*    Atomic claim engine, leases, contracts, notices, verify   |
+  |  server/storage/*     Repository interfaces + SQLite (WAL, BEGIN IMMEDIATE)     |
+  |  server/analysis/*    Background worker: blast radius, forecast, honesty, deps  |
+  |  server/gitmirror.py  Read-only bare mirror per project                         |
+  |  web/                 Offline-ready dashboard (Alpine.js + Cytoscape.js + SSE)  |
+  +---------------------------------------------------------------------------------+
+           ^                                                   ^
+           | POST /webhooks/github (HMAC)                      | `avcs verify --ci`
+     GitHub Webhooks                                    GitHub Action (action/action.yml)
+```
 
-1. Ledger server: atomic claims, leases, overlap rules, protected paths, event log.
-2. CLI (`avcs`) and MCP server exposing the ledger to agents.
-3. Rules-file generator that installs the agent protocol into a target repo.
-4. Enforcement: local Git hooks and a GitHub Action running `avcs verify`; GitHub webhook sync.
-5. Interface contracts with notices (inbox) to affected agents.
-6. Live dashboard.
-
-### 2.2 Wow layer (build in this priority order, stop when time runs out)
-
-1. **Merge forecast matrix:** live N-by-N conflict prediction across active branches using `git merge-tree`.
-2. **Blast-radius graph:** when a contract is declared, show affected files and agents.
-3. **Claim-honesty score:** compare claimed paths with files actually changed.
-4. **Time-travel replay:** scrub through the event log on the dashboard.
-5. **Situational briefs:** an MCP prompt/resource summarizing relevant state for an agent at task start (rule-based first).
-
-### 2.3 Non-goals (do NOT build)
-
-- Replacement or wrapper for Git; storing source code on the server.
-- Symbol-level or function-level claims (path-level only; this is roadmap).
-- Languages other than Python for blast-radius analysis (use grep fallback for others).
-- Autonomous conflict resolution or any automatic merging into the main branch.
-- Multi-tenancy, orgs, billing, SSO, per-project RBAC beyond a simple admin flag.
-- Microservices, message queues, Kubernetes. One FastAPI process plus a background worker thread.
-- LLM-dependent core logic. Core decisions are deterministic. LLMs may only add optional explanations.
+1. **Before editing:** Agents call `get_ledger` / `get_brief` and `claim` files or subdirectory prefixes (`app/billing/`) with an `intent` on a feature branch (claims on `main` / `default_branch` or overly broad top-level directories like `src/` are rejected).
+2. **Atomic arbitration:** Overlapping `exclusive` claims return `contested` (naming the holder and intent) and are persisted as audit rows that admins can override with `Force` (except on `protected` paths, which require `Approve`). `shared` claims register dependencies and receive overlap notices.
+3. **Interface contracts & blast radius:** Before changing a function signature, route, or schema, an agent calls `declare_interface_change` with `old_symbol` (the pre-change name). The background worker scans the read-only mirror (`ast` + `git grep`) and sends notices to affected agents.
+4. **Three-layer enforcement:** Rules files (`AGENTS.md`/`CLAUDE.md`) guide behavior; MCP/CLI coordinates claims; `avcs verify` enforces them in Git hooks (fail-soft offline locally) and GitHub Actions (fail-hard in CI).
 
 ---
 
-## 3. Principles
+## Prerequisites
 
-1. **Server is the single authority for claims.** Check-and-claim is one atomic transaction.
-2. **Leases, not locks.** Every claim expires unless renewed. Abandoned work never blocks anyone.
-3. **Advisory by default, strict where configured.** Overlap gives a warning and the owner's identity. Protected paths and exclusive-exclusive overlaps are stricter (see 6).
-4. **Pull-based notification.** Agents query the ledger at task start and before edits. Nothing is pushed into running agents.
-5. **Three enforcement layers:** rules file (soft), MCP/CLI (cooperative), hooks + CI (hard).
-6. **Fail soft locally, fail hard in CI.** If the server is unreachable, local hooks warn and continue; the CI check blocks.
-7. **Event-sourced history.** Every state change writes a sequenced event. The dashboard, replay and reconnecting clients all use it.
-8. **Deterministic first.** File and path rules are deterministic. LLM output is optional decoration.
-9. **Framework-agnostic core.** Nothing in `server/` may reference a specific agent tool. Tool-specific material lives only in `templates/` and `docs/tool_integration.md`.
-10. **Human oversight.** Merges to the main branch are always approved by a human.
+- **Python:** `3.12+` (tested on `3.13.4` and targeted for `3.12` in Docker)
+- **Git:** `2.38+` (required for `git merge-tree --write-tree` in the Merge Forecast Matrix; older Git degrades forecasts to `unknown`)
+- **Docker** (optional, for containerized deployment)
 
 ---
 
-## 4. System architecture
+## Running the Server
 
-```
- Antigravity | OpenCode | Claude Code | Codex      (on each developer's machine)
-        \          |           |          /
-   rules file (AGENTS.md, CLAUDE.md, ...) tells the agent the protocol
-        \          |           |          /
-            avcs-mcp (stdio shim)  /  avcs CLI
-                          |   HTTPS + bearer token
-                +---------v-----------+
-                |    Ledger Server    |   FastAPI, single process
-                |  claim engine       |   SQLite (WAL), repository layer
-                |  lease manager      |   background worker thread
-                |  contracts/notices  |   SSE event stream
-                |  event log (seq)    |
-                +----+-----------+----+
-                     |           |
-          +----------v--+     +--v-----------------+
-          |  Analysis   |     |  Enforcement       |
-          |  - forecast |     |  - git hooks       |
-          |  - blast    |     |  - GitHub Action   |
-          |  - honesty  |     |  - webhook sync    |
-          +------+------+     +--------------------+
-                 |
-          Dashboard (claims board, heatmap, forecast matrix,
-                     blast graph, agent cards, replay)
+### Option 1: Local Python Setup
+
+#### 1. Clone and install in a virtual environment
+
+**Windows (PowerShell):**
+```powershell
+git clone https://github.com/ReallyHarsh/AgentVC.git
+cd AgentVC
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
 ```
 
-### 4.1 Components
+**macOS / Linux:**
+```bash
+git clone https://github.com/ReallyHarsh/AgentVC.git
+cd AgentVC
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+```
 
-| Component | Responsibility |
-|---|---|
-| **Ledger server** (`server/`) | REST API, atomic claims, overlap rules, leases, notices, contracts, event log, SSE stream, webhook receiver |
-| **Service layer** (`server/services/`) | All business logic. REST, MCP and CLI are thin wrappers over it. No logic in route handlers |
-| **Storage layer** (`server/storage/`) | Repository interfaces plus a SQLite implementation. Written so a Postgres implementation can replace it later |
-| **Analysis worker** (`server/analysis/`) | Merge forecast, blast radius, honesty score. Runs in a background thread off the event stream. A failure here must never affect claims |
-| **Repo mirror** (`server/gitmirror.py`) | Maintains a bare mirror of the project repo (fetched on webhook push or on a timer) used for forecasts and contract analysis. Read-only; never executes repo code |
-| **avcs CLI** (`cli/`) | Universal fallback: every agent can run shell commands. Also hosts `verify` and hook installation |
-| **avcs-mcp** (`mcp/`) | MCP server (stdio) exposing ledger tools. Thin shim that calls the REST API |
-| **Rules generator** (`cli/init.py`, `templates/`) | `avcs init` writes the protocol into rules files and installs hooks |
-| **GitHub Action** (`action/`) | Runs `avcs verify` on pull requests |
-| **Dashboard** (`web/`) | Live UI served by the same FastAPI app |
+#### 2. Configure environment and start `avcs-server`
 
-### 4.2 Data flow (typical session)
+**Windows (PowerShell):**
+```powershell
+$env:AVCS_HOST = "127.0.0.1"          # Use "0.0.0.0" to accept LAN/Tailscale connections
+$env:AVCS_PORT = "8000"
+$env:AVCS_DB_PATH = "data\avcs.db"
+$env:AVCS_MIRROR_DIR = "data\mirrors"
+$env:AVCS_WEBHOOK_SECRET = "change-me-to-a-long-random-string"
+avcs-server
+```
 
-1. Agent starts a task, calls `get_ledger` (or receives a situational brief).
-2. Agent calls `claim(paths, intent, task)`. Server runs the claim engine transactionally and returns `granted`, `granted_with_warnings`, `contested`, or `needs_approval`.
-3. If granted, the agent edits. Any ledger call by the agent renews its lease (heartbeat). The agent pushes its branch regularly so analysis can see it.
-4. If the agent changes a public interface, it calls `declare_interface_change`. The server computes the blast radius and creates notices for affected agents.
-5. Affected agents see notices via `inbox()` and adapt.
-6. On commit/push, the hook runs `avcs verify` locally. On PR, the GitHub Action runs it again.
-7. On merge, the webhook marks the claim `done` and releases it.
+**macOS / Linux:**
+```bash
+export AVCS_HOST="127.0.0.1"          # Use "0.0.0.0" for LAN/Tailscale access
+export AVCS_PORT="8000"
+export AVCS_DB_PATH="data/avcs.db"
+export AVCS_MIRROR_DIR="data/mirrors"
+export AVCS_WEBHOOK_SECRET="change-me-to-a-long-random-string"
+avcs-server
+```
+
+Verify the server is running:
+- **Health check:** `http://127.0.0.1:8000/healthz` → `{"ok": true, ...}`
+- **OpenAPI / Swagger UI:** `http://127.0.0.1:8000/docs`
+- **Dashboard:** `http://127.0.0.1:8000`
 
 ---
 
-## 5. Technology stack
+### Option 2: Docker & Compose (VPS / Production)
 
-| Concern | Choice |
-|---|---|
-| Language | Python 3.12 |
-| API | FastAPI, Pydantic v2 |
-| Storage | SQLite in WAL mode, accessed through repository interfaces |
-| MCP | Official MCP Python SDK (stdio transport) |
-| CLI | Typer |
-| Path matching | `pathspec` (gitignore-style globs, used only to expand globs into concrete paths on the client side) |
-| Git operations | `subprocess` calls to `git` (require a Git version that supports `git merge-tree --write-tree`; document the minimum version found) |
-| Code analysis | Python `ast` for Python callers; `git grep -w` fallback for anything else |
-| Real-time | Server-Sent Events from the event log (`/stream`) |
-| Dashboard | Jinja2 templates + htmx + Alpine.js; graph via Cytoscape.js or D3 (CDN). Do not introduce a JS build step unless unavoidable |
-| Tests | pytest, plus a concurrency test for the claim engine |
-| Packaging | Single Docker image; `docker-compose.yml` with one service and a volume for the SQLite file and repo mirror |
-| Deployment | One lab machine or cheap VPS; access over Tailscale or the college network |
+AgentVCS runs as a single container (`python:3.12-slim` + `git`) with a persistent volume mounted at `/data` for SQLite WAL and bare Git mirrors.
 
----
+1. Copy `.env.example` to `.env` and set a strong `AVCS_WEBHOOK_SECRET`:
+   ```bash
+   cp .env.example .env
+   ```
+   If serving behind an HTTPS reverse proxy (e.g., Caddy or Nginx), set `AVCS_COOKIE_SECURE=true` in `.env`.
 
-## 6. Claim semantics (the heart of the system)
+2. Build and start:
+   ```bash
+   docker compose up -d --build
+   docker compose ps
+   curl http://127.0.0.1:8000/healthz
+   ```
 
-### 6.1 Concepts
-
-- **Claim:** an agent's declaration "I am working on these paths for this intent, on this branch."
-- **Path:** a repo-relative POSIX path. Either a **file** (`src/auth.py`) or a **directory prefix** ending in `/` (`src/auth/`).
-- **Mode:**
-  - `exclusive`: I am editing this.
-  - `shared`: I depend on this. Notify me if it changes.
-- **Status:** `active`, `stale`, `done`, `abandoned`.
-- **Lease:** claims expire after `lease_seconds` (default 1800) unless renewed by a heartbeat.
-
-### 6.2 Path normalization (client and server both enforce)
-
-- Convert to POSIX separators, strip leading `./`, reject absolute paths and any `..` segment.
-- The **CLI/MCP shim expands globs** against the working tree into concrete files or directory prefixes before sending. The server only ever compares exact files and directory prefixes. It never reasons about glob-versus-glob overlap.
-
-### 6.3 Overlap definition
-
-Path `a` overlaps path `b` if `a == b`, or `a` is a directory prefix of `b`, or `b` is a directory prefix of `a`.
-
-### 6.4 Claim algorithm
-
-Executed inside one `BEGIN IMMEDIATE` transaction:
-
-```
-claim(agent, project, paths[], mode, intent, task, branch, base_sha, lease_seconds?):
-    normalize and validate paths
-    expire sweep: mark claims past lease as `stale`
-    for each requested path p:
-        policy = path_policies match for p
-        for each other agent's claim c with status in (active) overlapping p:
-            held_mode = c's mode for the overlapping path
-            if requested == exclusive and held == exclusive: conflict(p, c)      -> contested
-            if requested == exclusive and held == shared:    warning + notice to c's agent
-            if requested == shared    and held == exclusive: warning (granted)
-            if requested == shared    and held == shared:    ok
-        for each overlapping claim with status == stale:
-            ok to take; mark that claim `abandoned`; notice to its owner
-        if policy == protected and no approval flag: needs_approval
-    if any conflict:              result = contested (no claim row written)
-    elif needs_approval:          result = needs_approval (claim row written as pending, see below)
-    else:                         write claim + claim_paths; result = granted or granted_with_warnings
-    write events (claim.created / claim.contested / notice.created ...)
-    commit
-```
-
-Rules:
-
-- **Idempotent for the same agent:** re-claiming paths the agent already holds extends or merges its claim instead of conflicting with itself.
-- **Contested means stop.** The agent must pick other work or ask its human. A human may `force` a claim from the dashboard, except on protected paths. Forced claims are logged and highlighted.
-- **Protected paths** (from `.avcs/config.yml`, e.g. lockfiles, DB schema, CI config) require explicit human approval via the dashboard before a claim on them becomes active. Until approved the result is `needs_approval`.
-- **Stale claims** remain visible but do not block. A new overlapping claim takes over and marks the old one `abandoned`, notifying its owner.
-- **Release:** `release(claim_id, summary)` sets status `done`, stores the summary (the handoff note), and emits `claim.released`.
-- **Heartbeat:** any authenticated agent call renews the lease on that agent's active claims. A dedicated `POST /claims/{id}/heartbeat` also exists.
-
-### 6.5 Claim result shape
-
-```json
-{
-  "status": "granted | granted_with_warnings | contested | needs_approval",
-  "claim_id": "c_123 or null if contested",
-  "conflicts": [
-    {"path": "src/auth.py", "held_by": {"agent": "a_7", "human": "asha", "tool": "codex"},
-     "intent": "Implement JWT auth", "lease_expires_at": "..."}
-  ],
-  "warnings": [ {"kind": "shared_dependents", "path": "src/user.py", "agents": ["a_9"]} ],
-  "suggestion": "Work on a non-overlapping task or ask asha before editing."
-}
-```
+3. *(Recommended for public internet)* Put Caddy in front for automatic TLS:
+   ```caddyfile
+   avcs.yourdomain.com {
+       reverse_proxy 127.0.0.1:8000
+   }
+   ```
+   > **Important:** Keep replicas at **1** and keep `/data` on a persistent volume. Do not deploy SQLite + the background worker on ephemeral/stateless containers.
 
 ---
 
-## 7. Interface contracts and blast radius
+### Server Environment Variables
 
-### 7.1 Declaring a contract
-
-`declare_interface_change(symbol_or_path, kind, before, after, claim_id)`
-
-- `kind`: `signature`, `route`, `schema`, `config`, `other`.
-- `before` and `after` are short human/agent-written descriptions (for example `get_current_user(token) -> User` becomes `get_current_user(request) -> User | None`).
-- Contract status: `proposed` (declared), `committed` (branch pushed containing it), `merged` (webhook saw merge).
-
-### 7.2 Blast-radius computation (analysis worker)
-
-1. Locate the symbol name (last segment of a dotted symbol, or the declared path).
-2. Find referencing files in the repo mirror at the contract's branch head (fall back to the default branch if the branch is not pushed yet):
-   - Python: parse with `ast`; collect files that import or call the name.
-   - Anything else: `git grep -w <name>`.
-3. Map referencing files to **active claims** (any mode) to find affected agents. Files with no claim are listed as "affected, unclaimed".
-4. Create a `contract.affected` event and a **notice** for each affected agent (`kind=contract_change`, payload includes before/after, referencing files, the author's intent).
-5. Store the result on the contract row so the dashboard can draw the graph: contract node, file nodes, agent nodes.
-
-Accuracy note: this is a heuristic (name matching). Present it as "likely impact", never as a guarantee.
-
----
-
-## 8. Enforcement layers
-
-### 8.1 Soft: rules files
-
-`avcs init` writes the following protocol (keep it short; agents follow short rules better) into `AGENTS.md` and `CLAUDE.md`, and into whichever rules file Antigravity and OpenCode read (verify per tool and record in `docs/tool_integration.md`):
-
-```
-## AgentVCS protocol (mandatory)
-1. At the start of every task, call `get_ledger` (or run `avcs status`).
-2. Before editing any file, `claim` it with your intent. If the result is `contested`,
-   do NOT edit those paths. Work on something else or ask your human.
-3. If you change a function signature, API route or schema that others may use,
-   call `declare_interface_change` BEFORE you commit it.
-4. Call `inbox` every few steps and after pulling. Act on any notices.
-5. Push your branch regularly. When finished, `release` with a short summary of what changed.
-```
-
-### 8.2 Cooperative: MCP and CLI
-
-Both expose the same operations (section 9). MCP is the primary path; the CLI is the fallback for any agent that can run shell commands.
-
-### 8.3 Hard: Git hooks and CI
-
-`avcs verify --base <sha> --head <sha>`:
-
-```
-changed = git diff --name-only base..head
-identify claimant: by current branch (hook) or PR head branch (CI), matched to claims by `branch`
-for each changed file f:
-    if f is covered by the claimant's own active claim:            OK
-    elif f is covered by another agent's active exclusive claim:   VIOLATION (names the holder)
-    elif f is unclaimed:                                           WARNING "undeclared edit"
-                                                                   (VIOLATION if config require_claim: true)
-    protected path without approval:                               VIOLATION
-exit code 0 if no violations, 1 otherwise
-```
-
-- **Local hook** (pre-push, optionally pre-commit): if the server is unreachable, print a warning and exit 0.
-- **GitHub Action:** same command; if the server is unreachable, **fail** (a hard gate).
-- `avcs hooks install` sets up the hooks. The hook must be fast (under 2 seconds in the normal case).
-
-### 8.4 GitHub webhook sync
-
-`POST /webhooks/github` (verify the HMAC signature):
-
-- `push`: refresh the repo mirror, trigger honesty scoring and merge forecast for that branch, update contract status to `committed` if applicable.
-- `pull_request` closed + merged: mark matching claims `done`, contracts `merged`, emit events.
-- `delete` branch: mark matching active claims `abandoned`.
-
----
-
-## 9. Agent-facing API
-
-### 9.1 MCP tools (mirror the service layer)
-
-```python
-get_ledger(project: str | None) -> {claims, contracts, decisions, recent_events}
-claim(paths: list[str], intent: str, task: str = "", mode: str = "exclusive") -> ClaimResult
-check(paths: list[str]) -> {allowed: bool, held_by: [...]}          # cheap "may I touch this?"
-declare_interface_change(symbol_or_path: str, kind: str, before: str, after: str) -> Contract
-inbox(mark_read: bool = True) -> list[Notice]
-release(claim_id: str, summary: str) -> {ok: bool}
-log_decision(text: str) -> Decision                                 # shared decision log
-get_brief(task: str, paths: list[str] = []) -> str                  # situational brief (wow #5)
-```
-
-The MCP shim reads `.avcs/config.yml` and the user's token to know the server URL, project and identity. Where possible, auto-fill `branch` and `base_sha` from the working tree.
-
-### 9.2 REST endpoints
-
-| Method | Path | Purpose |
+| Variable | Default | Description |
 |---|---|---|
-| POST | `/agents/session` | Register/refresh an agent session (human from token; body: tool, label). Returns `agent_id` |
-| GET | `/ledger` | Active claims, contracts, decisions, recent events (query: project) |
-| POST | `/claims` | Create a claim (service `claim`) |
-| POST | `/claims/check` | Check paths without claiming |
-| POST | `/claims/{id}/heartbeat` | Renew lease |
-| POST | `/claims/{id}/release` | Release with summary |
-| POST | `/claims/{id}/force` | Human force override (admin) |
-| POST | `/claims/{id}/approve` | Human approval for protected paths (admin) |
-| POST | `/contracts` | Declare an interface change |
-| GET | `/contracts/{id}` | Contract with blast-radius graph |
-| GET | `/inbox` | Notices for the calling agent |
-| POST | `/decisions` | Log a decision |
-| GET | `/forecast` | Latest merge-forecast matrix |
-| GET | `/agents` | Agents with honesty score, last seen |
-| GET | `/events?since=<seq>` | Event replay by sequence cursor |
-| GET | `/stream` | SSE stream of new events (supports `Last-Event-ID`) |
-| POST | `/verify` | Server-side verify (used by CLI/Action): body has branch, changed files |
-| POST | `/webhooks/github` | GitHub webhook receiver |
-| GET | `/healthz` | Liveness |
-
-All endpoints except `/healthz` and `/webhooks/github` require `Authorization: Bearer <token>`. Document everything with OpenAPI.
+| `AVCS_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` for remote/Docker access) |
+| `AVCS_PORT` | `8000` | HTTP port |
+| `AVCS_DB_PATH` | `data/avcs.db` | SQLite database file path (`/data/avcs.db` in Docker) |
+| `AVCS_MIRROR_DIR` | `data/mirrors` | Bare Git mirrors directory (`/data/mirrors` in Docker) |
+| `AVCS_WEBHOOK_SECRET` | `""` | GitHub webhook HMAC-SHA256 secret (`/webhooks/github` returns `503` if unset) |
+| `AVCS_MIRROR_REFRESH_SECONDS` | `60` | Background mirror refresh interval (`0` disables timer) |
+| `AVCS_FORECAST_THROTTLE_SECONDS` | `3` | Minimum seconds between forecast recomputations per branch pair |
+| `AVCS_COOKIE_SECURE` | `false` | Set `true` when serving dashboard over HTTPS |
+| `AVCS_START_WORKER` | `true` | Enable background `AnalysisWorker` thread |
+| `AVCS_LOG_LEVEL` | `INFO` | Logging verbosity |
 
 ---
 
-## 10. Data model
+## Registering Users & Projects (`avcs-admin` / `avcs bootstrap`)
 
-SQLite schema, written to be portable to Postgres (no SQLite-only features in the repository interface).
+`avcs-admin` operates directly on `AVCS_DB_PATH` on the server machine (tokens are shown once and stored as SHA-256 hashes):
 
-```sql
-CREATE TABLE humans (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
-  is_admin INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
-);
+```bash
+# Local Python (use the same AVCS_DB_PATH as avcs-server):
+avcs-admin add-human admin --admin
+avcs-admin add-human asha
+avcs-admin add-human ben
+avcs-admin add-project my-app --repo-url https://github.com/org/my-app.git
 
-CREATE TABLE projects (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, repo_url TEXT, default_branch TEXT DEFAULT 'main',
-  config_json TEXT, created_at TEXT NOT NULL
-);
-
-CREATE TABLE agents (
-  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-  human_id TEXT NOT NULL REFERENCES humans(id),
-  tool TEXT NOT NULL,             -- claude_code | codex | opencode | antigravity | custom
-  label TEXT, last_seen TEXT,
-  UNIQUE (project_id, human_id, tool, label)
-);
-
-CREATE TABLE claims (
-  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-  agent_id TEXT NOT NULL REFERENCES agents(id),
-  branch TEXT, base_sha TEXT, task TEXT, intent TEXT NOT NULL,
-  status TEXT NOT NULL,           -- active | stale | done | abandoned | pending_approval
-  lease_expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
-  released_at TEXT, summary TEXT, forced_by TEXT
-);
-CREATE INDEX idx_claims_project_status ON claims(project_id, status);
-
-CREATE TABLE claim_paths (
-  claim_id TEXT NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
-  path TEXT NOT NULL, mode TEXT NOT NULL,   -- exclusive | shared
-  PRIMARY KEY (claim_id, path)
-);
-
-CREATE TABLE contracts (
-  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, claim_id TEXT REFERENCES claims(id),
-  agent_id TEXT NOT NULL, target TEXT NOT NULL, kind TEXT NOT NULL,
-  before_text TEXT, after_text TEXT, status TEXT NOT NULL,   -- proposed | committed | merged
-  blast_json TEXT, created_at TEXT NOT NULL
-);
-
-CREATE TABLE notices (
-  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, to_agent TEXT NOT NULL REFERENCES agents(id),
-  kind TEXT NOT NULL,             -- contract_change | claim_overlap | claim_taken_over | approval | info
-  payload_json TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT
-);
-CREATE INDEX idx_notices_to_unread ON notices(to_agent, read_at);
-
-CREATE TABLE decisions (
-  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, agent_id TEXT, human_id TEXT,
-  text TEXT NOT NULL, created_at TEXT NOT NULL
-);
-
-CREATE TABLE path_policies (
-  project_id TEXT NOT NULL, pattern TEXT NOT NULL, policy TEXT NOT NULL,  -- protected
-  PRIMARY KEY (project_id, pattern)
-);
-
-CREATE TABLE honesty (
-  claim_id TEXT PRIMARY KEY REFERENCES claims(id), agent_id TEXT NOT NULL,
-  claimed_json TEXT, touched_json TEXT, undeclared_json TEXT,
-  precision REAL, computed_at TEXT NOT NULL
-);
-
-CREATE TABLE forecasts (
-  project_id TEXT NOT NULL, branch_a TEXT NOT NULL, branch_b TEXT NOT NULL,
-  result TEXT NOT NULL,           -- clean | same_file_clean | conflict | unknown
-  files_json TEXT, computed_at TEXT NOT NULL,
-  PRIMARY KEY (project_id, branch_a, branch_b)
-);
-
-CREATE TABLE events (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL,
-  type TEXT NOT NULL, agent_id TEXT, claim_id TEXT,
-  payload_json TEXT NOT NULL, ts TEXT NOT NULL
-);
-CREATE INDEX idx_events_project_seq ON events(project_id, seq);
+# Inside Docker:
+docker compose exec agentvcs avcs-admin add-human admin --admin
+docker compose exec agentvcs avcs-admin add-project my-app --repo-url https://github.com/org/my-app.git
 ```
 
-### 10.1 Event types
-
-`agent.session`, `claim.created`, `claim.contested`, `claim.renewed`, `claim.stale`, `claim.released`, `claim.abandoned`, `claim.forced`, `claim.approval_requested`, `claim.approved`, `contract.declared`, `contract.affected`, `contract.committed`, `contract.merged`, `notice.created`, `notice.read`, `verify.passed`, `verify.failed`, `drift.detected`, `forecast.updated`, `decision.logged`, `webhook.push`, `webhook.merge`.
-
-Each event: `seq`, `project_id`, `type`, `agent_id` (nullable), `claim_id` (nullable), `payload` (Pydantic-validated per type), `ts`.
-
----
-
-## 11. Analysis features
-
-### 11.1 Merge forecast matrix (wow #1)
-
-- Inputs: the set of branches with active claims that have been pushed.
-- For each unordered pair `(A, B)`, in the repo mirror run `git merge-tree --write-tree --name-only A B`:
-  - exit 0 with no conflicts: `clean`
-  - exit 1: `conflict`, store the conflicted file list from the output
-  - if both branches changed the same file but the merge is clean: `same_file_clean` (compute via `git diff --name-only base..A` intersect `base..B`)
-  - on any error (branch missing, git too old): `unknown`
-- Recompute only pairs involving a branch that just received a push; throttle to at most once per few seconds per pair.
-- Output: a matrix for the dashboard, colored green / yellow / red / grey.
-- Limitation to state in the UI: only pushed branches are forecast.
-
-### 11.2 Claim-honesty score (wow #3)
-
-- On push (and when a claim is released), compute the files changed on the branch relative to `base_sha`.
-- `claimed` = expanded claim paths; `touched` = changed files; `undeclared` = touched files not covered by the claim.
-- `precision = |touched covered by claim| / |touched|` (1.0 when `touched` is empty).
-- Agent score = mean precision over its recent claims. Emit `drift.detected` when `undeclared` is non-empty.
-- Display as a percentage and a list of undeclared edits. Never present it as a verdict on the agent, only as ledger accuracy.
-
-### 11.3 Replay (wow #4)
-
-The dashboard replays `/events?since=0` and re-renders state at the scrubbed position using the same reducer as the live view. Build the reducer once and share it between live and replay modes.
-
-### 11.4 Situational brief (wow #5)
-
-`get_brief(task, paths)` returns a rule-based text: active claims that overlap or neighbor the given paths, recent contracts and notices relevant to them, and the latest decisions. An optional LLM summarization step may be added behind a config flag; it must never be required.
-
----
-
-## 12. Dashboard
-
-Served by FastAPI; live updates through SSE.
-
-| View | Content |
-|---|---|
-| **Repo heatmap** | File tree colored by owning agent; collisions pulse; protected paths marked |
-| **Claim board** | Active claims with owner, tool, intent, lease countdown, mode |
-| **Conflict feed** | Contested attempts, forced claims, verify failures, drift detections |
-| **Forecast matrix** | Branch-pair conflict prediction grid |
-| **Blast-radius graph** | Contract node linked to affected files and agents (appears when a contract is declared) |
-| **Agent cards** | Tool, human, honesty score, last heartbeat, active claim count |
-| **Decision log and inbox view** | Shared decisions; notices per agent |
-| **Replay bar** | Scrub through event history |
-| **Admin actions** | Release a stale claim, force a claim, approve a protected-path claim |
-
-Design for projection on a stage: large type, high contrast, a clear "what just happened" ticker.
-
----
-
-## 13. Repository layout
-
-```
-agentvcs/
-  README.md
-  docker-compose.yml
-  .env.example
-  pyproject.toml
-  docs/
-    architecture.md          # derived from this brief
-    decisions.md             # every default or interpretation you chose
-    tool_integration.md      # verified MCP/rules config per agent tool
-    demo_runbook.md
-  server/
-    main.py
-    config.py
-    api/                     # thin route modules: claims, contracts, inbox, events, webhooks, admin
-    services/                # claim_service, lease_service, contract_service, notice_service,
-                             # event_service, verify_service
-    storage/                 # interfaces.py, sqlite_repo.py, migrations/
-    analysis/                # forecast.py, blast_radius.py, honesty.py, worker.py
-    gitmirror.py
-    sse.py
-    models/                  # Pydantic schemas (requests, responses, event payloads)
-  cli/
-    main.py                  # Typer app: init, login, status, claim, check, release, inbox, verify, hooks
-    client.py                # REST client shared with the MCP shim
-    init.py
-  mcp/
-    avcs_mcp.py
-  action/
-    action.yml               # GitHub Action wrapper around `avcs verify`
-  templates/
-    AGENTS.md.tmpl  CLAUDE.md.tmpl  config.yml.tmpl  hooks/
-  web/
-    templates/  static/
-  demo/
-    sample_app/              # small Python FastAPI app with tests, used as the shared project
-    scripted_agents.py       # deterministic agents for the fallback demo
-    scenario.md
-  bench/
-    run_benchmark.py         # runs the scenario with and without AgentVCS, writes results
-    results/
-  tests/
-    test_claim_engine.py     # unit + property-style tests
-    test_claim_concurrency.py
-    test_verify.py
-    test_forecast.py
-    test_blast_radius.py
-    test_api.py
-    fixtures/                # helpers that build throwaway git repos
+For quick local testing/demos, one-command bootstrap creates `asha`, `ben`, `cara`, `admin`, and a project:
+```bash
+avcs bootstrap --project demo --repo-url /path/to/origin.git
+# or: python -m server.bootstrap --project demo
 ```
 
-### 13.1 Target-repo configuration (`.avcs/config.yml`, written by `avcs init`)
+> **Private repositories:** `GitMirror` runs `git clone --mirror` non-interactively. For private repos, configure a read-only SSH deploy key or git credential helper on the server machine.
 
-```yaml
-server_url: https://avcs.example.internal
-project: chapter-project
-lease_seconds: 1800
-require_claim: false          # true makes unclaimed edits a verify violation
-protected:
-  - package-lock.json
-  - poetry.lock
-  - db/schema.sql
-  - .github/workflows/
+---
+
+## Connecting a Repository & AI Agents
+
+On each developer's machine (with `avcs` and `avcs-mcp` installed):
+
+```bash
+cd /path/to/target-repo
+git checkout -b feat/my-task
+
+# 1. Initialize config, rules blocks (AGENTS.md / CLAUDE.md), hooks, MCP configs, and CI workflow:
+avcs init --server http://127.0.0.1:8000 --project my-app --mcp antigravity,opencode,claude_code,codex --ci-workflow
+
+# 2. Authenticate (saves token to ~/.avcs/credentials.json; or set AVCS_TOKEN env var):
+avcs login
+
+# 3. Optional: sync .avcs/config.yml policies (protected paths, limits, require_claim) to server:
+avcs config push
+```
+
+### MCP Config Files Generated
+- **Antigravity:** `.agents/mcp_config.json` (`AVCS_TOOL=antigravity`)
+- **OpenCode:** `opencode.json` (`AVCS_TOOL=opencode`; copy to `opencode.jsonc` if your OpenCode setup expects `.jsonc`)
+- **Claude Code:** `.mcp.json` (`AVCS_TOOL=claude_code`)
+- **Codex CLI:** `.codex/config.toml` (`AVCS_TOOL=codex`)
+
+> **PATH note:** If `avcs-mcp` is installed inside a project `.venv` rather than globally, either install globally (`pipx install .` / `uv tool install .`), activate the venv before starting your tool, or put the absolute path to `avcs-mcp` / `avcs-mcp.exe` in your tool's MCP config `command`. See [docs/tool_integration.md](file:///d:/IEEECS/InternalHack/docs/tool_integration.md) for details.
+
+### CLI Quick Reference (Universal Fallback)
+```bash
+avcs status                                # Inspect active claims, contracts, decisions
+avcs brief app/auth.py -t "Refactor auth"  # Situational brief before starting
+avcs claim app/auth.py -i "JWT middleware" # Exclusive claim (--shared for dependency)
+avcs check app/auth.py                     # Read-only availability check
+avcs declare app.auth.get_current_user --kind signature --before "f(token)" --after "f(request)" --new-symbol get_session_user
+avcs inbox                                 # Read and mark notices read
+avcs release <claim_id> -s "Done"          # Release claim with handoff summary
+avcs verify --staged                       # Verify staged changes manually
+avcs webhook simulate --event push --branch feat/my-task  # Offline webhook simulation
 ```
 
 ---
 
-## 14. Build order with acceptance criteria
+## Using the Dashboard
 
-### Phase 1: Claim engine, CLI, event log (hours 0 to 14)
+Open `http://127.0.0.1:8000` and sign in with any human token (all frontend JS/CSS assets are vendored locally in `web/static/vendor/` so the dashboard works offline).
 
-Build: schema and storage layer, claim/lease/release services, events with sequence numbers, REST for claims, CLI (`init`, `login`, `claim`, `check`, `release`, `status`).
-**Acceptance:**
-- All overlap rules in section 6 are covered by passing unit tests (exclusive vs exclusive, exclusive vs shared, shared vs shared, dir-prefix overlap, idempotent re-claim, stale takeover, protected approval).
-- A concurrency test with many parallel claim attempts on the same path results in exactly one `granted`.
-- Leases expire and sweeps work. Events replay in order by `seq`.
-
-### Phase 2: MCP and real agents (hours 14 to 28)
-
-Build: MCP shim, rules generator, `avcs init` end to end, session registration.
-**Acceptance:**
-- Two real agents from **two different tools** complete a claim, an edit and a release through MCP.
-- The second agent is correctly told who holds an overlapping path and why.
-- `docs/tool_integration.md` records exactly how each tool was configured.
-
-### Phase 3: Enforcement (hours 28 to 40)
-
-Build: `avcs verify`, git hook install, GitHub Action, webhook receiver (signature verified), merge/delete reconciliation.
-**Acceptance:**
-- A commit touching another agent's exclusively claimed file is blocked locally and in CI with a message naming the holder.
-- Merging a PR releases the claim. Deleting a branch abandons it.
-- Server-down behavior matches 8.3.
-
-### Phase 4: Contracts, inbox, dashboard core (hours 40 to 54)
-
-Build: contracts, blast-radius analysis, notices/inbox, dashboard (claim board, conflict feed, agent cards, heatmap), SSE.
-**Acceptance:**
-- Declaring a signature change in the demo app notifies the dependent agent and draws the blast-radius graph.
-- Dashboard updates live without manual refresh and survives reconnect using `Last-Event-ID`.
-
-### Phase 5: Wow layer and remaining tools (hours 54 to 64)
-
-Build in priority order: merge forecast matrix, honesty score, then replay, then briefs. Integrate the remaining agent tools.
-**Acceptance:** forecast matrix reflects a deliberately created conflict between two pushed branches; honesty score changes when an agent edits an unclaimed file.
-
-### Phase 6: Benchmark, rehearsal, polish (hours 64 to 72)
-
-Build: `bench/run_benchmark.py`, scripted-agent fallback, demo runbook, backup recording checklist.
-**Acceptance:** the demo scenario runs end to end three times in a row. Benchmark results are reported exactly as measured, including limits (small sample, tasks chosen by us).
-
-**If time collapses, cut in this order:** briefs, replay, honesty score, forecast matrix, remaining tools. Never cut Phases 1 to 3.
+- **Overview KPIs & Ticker:** Live active claims, connected agent sessions, contested/alert count, and sequence cursor.
+- **Claim Board:** Active, stale, and pending-approval claims with lease countdowns. Admins can **Approve** protected claims or **Release** claims.
+- **Conflict & Violation Feed:** Contested attempts, verify blocks, and drift detections. Admins can **Force** a contested attempt (abandoning displaced claims and notifying holders; disallowed on protected paths).
+- **Agents:** Connected tools, honesty scores (ledger accuracy), unread notice counts, and an admin **Send notice** action to message an agent's inbox directly.
+- **Repo Heatmap, Merge Forecast Matrix, & Blast Radius Graph:** Visual file ownership, live `git merge-tree` branch conflict predictions, and Cytoscape dependency impact graph.
+- **Admin Toolbar (`Sync Mirror`, `Policies`, `Presenter Mode`):** Trigger manual mirror sync (`POST /admin/sync`), edit project policies live (`PUT /projects/{id}/policies`), or open the **Live Demo Presenter Checklist** with auto-updating stage badges and copyable prompts.
+- **Replay Bar:** Scrub backward and forward through the event log to replay any moment of a session.
 
 ---
 
-## 15. Demo scenario (about 4 minutes)
+## GitHub CI & Webhooks
 
-Shared project: `demo/sample_app` (a small Python task-manager API with `auth.py`, `user.py`, `tasks.py`, `models.py`, `tests/`).
-
-1. **Problem (30s):** pre-recorded clip of an uncoordinated merge failing.
-2. **Setup (20s):** agents from different tools connect; dashboard shows them online.
-3. **Prevention (45s):** two agents head for the same module. The second is told who holds it and why, and picks other work.
-4. **Blast radius (60s):** one agent changes `get_current_user()`'s signature and declares the contract. The graph lights up and the dependent agent's inbox notice arrives; the agent adapts.
-5. **Enforcement (30s):** a third agent ignores the rules and is blocked at commit by `verify`.
-6. **Forecast and integration (45s):** the forecast matrix shows green; a human approves the merge; tests pass.
-7. **Results (30s):** benchmark numbers, then the roadmap slide.
-
-Requirements: use real agents for the main run; keep `demo/scripted_agents.py` as a fallback that can be switched to live; record a backup video.
-
-### 15.1 Benchmark design
-
-Same tasks and same repo, four agents, run with and without AgentVCS. Record: merge conflicts at integration, files overwritten or lost, time to a green build, collisions prevented, notices delivered. Run several times, report the real numbers, and state limitations. Do not tune the scenario to flatter the tool.
+1. **Pull Request Gate (`action/action.yml`):**
+   `avcs init --ci-workflow` writes `.github/workflows/agentvcs.yml`. In your GitHub repo settings, configure:
+   - **Secret:** `AVCS_TOKEN`
+   - **Variable:** `AVCS_SERVER_URL`
+2. **Webhook Sync (`POST /webhooks/github`):**
+   In GitHub **Settings → Webhooks**, set Payload URL to `https://<server>/webhooks/github`, Content type `application/json`, Secret = `AVCS_WEBHOOK_SECRET`, and events `push`, `pull_request`, `delete`.
 
 ---
 
-## 16. Quality, security and operations
+## Quick Scripted Demo & Benchmark
 
-- **Auth:** one token per human issued by an admin; store only hashes; send over HTTPS or Tailscale. Admin flag gates force/approve/release-others.
-- **Webhook:** verify GitHub HMAC; reject unsigned requests.
-- **Server safety:** the server only runs `git` read operations on the mirror and never executes repository code. Tests of the target project run in CI, not on the server.
-- **Input validation:** Pydantic for every request and event payload; reject malformed paths.
-- **Idempotency:** claim, release and heartbeat calls must be safe to retry.
-- **Observability:** structured logs, `/healthz`, and every action in the event log.
-- **Backups:** the SQLite file lives on a volume; document a simple backup command.
-- **Time:** store UTC ISO-8601 timestamps. Lease logic uses server time only.
+Run the deterministic 3-agent demo (`asha/codex`, `ben/claude_code`, `cara/opencode`) against a local `avcs-server` (with `AVCS_WEBHOOK_SECRET=demo-secret`):
 
----
+```powershell
+# PowerShell
+$env:AVCS_DB_PATH = "data\avcs.db"
+python demo\scripted_agents.py --server http://127.0.0.1:8000 --webhook-secret demo-secret --bootstrap --pause 3
+```
 
-## 17. Roadmap (slide material only, do not build now)
+Run the A/B benchmark (starts an in-process server with a throwaway DB and writes `.json`/`.md` reports to `bench/results/`):
 
-Symbol-level claims, more language analyzers (tree-sitter), a GitHub App with PR comments, a local per-developer daemon for live drift detection, Postgres backend, cross-repo projects, agent capability matching and task suggestions, optional LLM-assisted semantic conflict explanations, and audit/governance reports.
-
----
-
-## 18. Definition of done (hackathon)
-
-- [ ] Atomic claims and leases pass the full test suite, including the concurrency test.
-- [ ] Two or more real agent tools claim, edit and release through MCP or CLI.
-- [ ] A violation is blocked by the local hook and by the GitHub Action.
-- [ ] A declared interface change notifies an affected agent and shows a blast-radius graph.
-- [ ] The dashboard updates live and supports reconnect.
-- [ ] At least two wow-layer features work (forecast matrix, honesty score preferred).
-- [ ] The scenario runs reliably three times in a row; scripted fallback and backup video exist.
-- [ ] Benchmark results are recorded honestly.
-- [ ] `docs/decisions.md` and `docs/tool_integration.md` are complete.
+```bash
+python bench/run_benchmark.py --runs 5
+```
 
 ---
 
-## 19. Open decisions and their defaults
+## Running the Test Suite
 
-| Decision | Default |
-|---|---|
-| Dashboard stack | Jinja + htmx + Alpine, Cytoscape.js for graphs |
-| Contested behavior | Stop and ask human; human may force except on protected paths |
-| Claim granularity | File and directory prefix only |
-| Default lease | 30 minutes, renewed by any agent call |
-| `require_claim` | `false` (undeclared edits warn); `true` is a config switch |
-| Notification model | Pull (inbox/brief), never push |
-| Storage | SQLite behind repository interfaces |
-| LLM usage | None in core; optional behind a flag |
+```bash
+# Full suite (unit, concurrency, API, CLI, MCP stdio, verify, webhooks, blast radius, forecast, dashboard, demo)
+python -m pytest
+
+# Sample app tests
+python -m pytest demo/sample_app/tests
+```
+
+---
+
+## Documentation Index
+
+- [docs/architecture.md](file:///d:/IEEECS/InternalHack/docs/architecture.md) — Layer boundaries, request lifecycle, git usage, and module map
+- [docs/decisions.md](file:///d:/IEEECS/InternalHack/docs/decisions.md) — Design decisions, defaults, and addendum specifications
+- [docs/tool_integration.md](file:///d:/IEEECS/InternalHack/docs/tool_integration.md) — Per-tool MCP & rules integration details
+- [docs/demo_runbook.md](file:///d:/IEEECS/InternalHack/docs/demo_runbook.md) — Live/scripted demo setup, Docker, backups, and recording checklist
+- [demo/scenario.md](file:///d:/IEEECS/InternalHack/demo/scenario.md) — 4-minute stage walkthrough script
+- [docs/project_brief.md](file:///d:/IEEECS/InternalHack/docs/project_brief.md) — Original project brief and specification
+- [PROGRESS.md](file:///d:/IEEECS/InternalHack/PROGRESS.md) & [CHANGELOG.md](file:///d:/IEEECS/InternalHack/CHANGELOG.md) — Verification status and changelog

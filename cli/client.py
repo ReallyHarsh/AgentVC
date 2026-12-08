@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
-from typing import Any
-
-import httpx
+from typing import TYPE_CHECKING, Any
 
 from cli.workspace import Workspace, load_cached_agent_id, save_cached_agent_id, session_cache_key
+
+if TYPE_CHECKING:
+    import httpx
 
 
 class ApiError(RuntimeError):
@@ -32,51 +37,82 @@ class AvcsClient:
         self.tool = tool
         self.label = label
         self.token = token
+        self.timeout = timeout
         self.session_root = session_root
         self._session_key = session_cache_key(self.server_url, project, tool, label, token)
         self.agent_id: str | None = (load_cached_agent_id(session_root, self._session_key)
                                      if session_root else None)
         self._agent_from_cache = self.agent_id is not None
-        headers = {"User-Agent": "avcs-client/0.1"}
+        self._base_headers = {"User-Agent": "avcs-client/0.1"}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
-        self._http = httpx.Client(base_url=server_url, headers=headers, timeout=timeout, transport=transport)
+            self._base_headers["Authorization"] = f"Bearer {token}"
+        self._http = None
+        if transport is not None:
+            import httpx
+
+            self._http = httpx.Client(
+                base_url=self.server_url, headers=self._base_headers, timeout=timeout, transport=transport,
+            )
 
     @classmethod
     def from_workspace(cls, ws: Workspace, timeout: float = 10.0) -> "AvcsClient":
         return cls(ws.server_url, ws.token, ws.project, ws.tool, ws.label, timeout=timeout, session_root=ws.root)
 
     def close(self) -> None:
-        self._http.close()
+        if self._http is not None:
+            self._http.close()
+
+    def _send_once(self, method: str, path: str, headers: dict[str, str], **kwargs: Any) -> tuple[int, str, str]:
+        merged = {**self._base_headers, **headers}
+        if self._http is not None:
+            import httpx
+
+            try:
+                resp = self._http.request(method, path, headers=headers, **kwargs)
+            except httpx.TransportError as exc:
+                raise Unreachable(f"AgentVCS server unreachable: {exc}") from exc
+            return resp.status_code, resp.headers.get("content-type", ""), resp.text
+
+        url = f"{self.server_url}{path}"
+        params = kwargs.get("params")
+        if params:
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+        data: bytes | None = None
+        if "json" in kwargs and kwargs["json"] is not None:
+            data = json.dumps(kwargs["json"]).encode("utf-8")
+            merged["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=merged, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return resp.status, resp.headers.get("Content-Type", ""), resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace") if exc.fp else str(exc)
+            return exc.code, exc.headers.get("Content-Type", "") if exc.headers else "", body
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise Unreachable(f"AgentVCS server unreachable: {exc}") from exc
 
     def _request(self, method: str, path: str, agent: bool = False, **kwargs: Any) -> Any:
         headers = dict(kwargs.pop("headers", {}))
         if agent:
             headers["X-Agent-Id"] = self.ensure_session()
-        try:
-            resp = self._http.request(method, path, headers=headers, **kwargs)
-        except httpx.TransportError as exc:
-            raise Unreachable(f"AgentVCS server unreachable: {exc}") from exc
-        if resp.status_code == 404 and agent and self._agent_from_cache:
+        status, ctype, text = self._send_once(method, path, headers, **kwargs)
+        if status == 404 and agent and self._agent_from_cache:
             # Cached session may belong to a recreated DB; drop cache and re-register once.
             self.agent_id = None
             self._agent_from_cache = False
             if self.session_root:
                 save_cached_agent_id(self.session_root, self._session_key, None)
             headers["X-Agent-Id"] = self.ensure_session()
+            status, ctype, text = self._send_once(method, path, headers, **kwargs)
+        if status >= 400:
             try:
-                resp = self._http.request(method, path, headers=headers, **kwargs)
-            except httpx.TransportError as exc:
-                raise Unreachable(f"AgentVCS server unreachable: {exc}") from exc
-        if resp.status_code >= 400:
-            try:
-                detail = resp.json()
+                detail = json.loads(text)
             except ValueError:
-                detail = resp.text
-            raise ApiError(resp.status_code, detail)
-        if resp.headers.get("content-type", "").startswith("application/json"):
-            return resp.json()
-        return resp.text
+                detail = text
+            raise ApiError(status, detail)
+        if ctype.startswith("application/json"):
+            return json.loads(text)
+        return text
 
     def ensure_session(self) -> str:
         if self.agent_id is None:

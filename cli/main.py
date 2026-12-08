@@ -13,10 +13,8 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-import httpx
 import typer
 
-from cli import init as init_mod
 from cli.client import ApiError, AvcsClient, Unreachable
 from cli.workspace import (
     WorkspaceError, changed_files, expand_paths, load_workspace, push_ranges, save_credentials,
@@ -106,6 +104,8 @@ def init(
     force: bool = typer.Option(False, "--force", help="Overwrite config and foreign hooks"),
 ):
     """Write .avcs/config.yml, the protocol into AGENTS.md and CLAUDE.md, and the Git hooks."""
+    from cli import init as init_mod
+
     ws = load_workspace()
     tools = [t.strip() for t in mcp.split(",") if t.strip()]
     actions = _call(init_mod.init_repo, ws.root, server.rstrip("/"), project, default_branch, tools,
@@ -334,6 +334,8 @@ def verify(
 def hooks_install(pre_commit: bool = typer.Option(False, "--pre-commit"),
                   force: bool = typer.Option(False, "--force")):
     """Install the pre-push hook (and optionally pre-commit)."""
+    from cli import init as init_mod
+
     ws = load_workspace()
     for action in _call(init_mod.install_hooks, ws.root, pre_commit, force):
         typer.echo(f"- {action}")
@@ -342,6 +344,8 @@ def hooks_install(pre_commit: bool = typer.Option(False, "--pre-commit"),
 @hooks_app.command("uninstall")
 def hooks_uninstall():
     """Remove AgentVCS hooks."""
+    from cli import init as init_mod
+
     ws = load_workspace()
     for action in _call(init_mod.uninstall_hooks, ws.root) or ["no AgentVCS hooks found"]:
         typer.echo(f"- {action}")
@@ -365,6 +369,8 @@ def webhook_simulate(
     pr_number: int = typer.Option(1, "--pr-number"),
 ):
     """Send a signed synthetic GitHub webhook to /webhooks/github for offline testing."""
+    import httpx
+
     ws = load_workspace()
     if not ws.server_url:
         _fail("No server configured: run `avcs init` or set AVCS_SERVER_URL.")

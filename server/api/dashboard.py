@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from server.api.deps import COOKIE_NAME, get_ctx
 from server.resources import resource_dir
-from server.services import auth_service
+from server.services import auth_service, project_service
 from server.services.common import ServiceContext, ServiceError
 
 router = APIRouter(include_in_schema=False)
@@ -36,9 +36,18 @@ def dashboard(request: Request, project: str | None = None, ctx: ServiceContext 
         projects = [p.id for p in uow.projects.list()]
         selected = project if project in projects else (projects[0] if projects else None)
         protected = [p.pattern for p in uow.policies.list(selected)] if selected else []
+        policy = {}
+        if selected:
+            proj_obj = project_service.get_project(uow, selected)
+            policy = {
+                "require_claim": project_service.require_claim(proj_obj),
+                "protected": protected,
+                "max_exclusive_paths": project_service.max_exclusive_files(proj_obj),
+                "disallow_top_level_dir_exclusive": project_service.disallow_top_level_dir_exclusive(proj_obj),
+            }
     return templates.TemplateResponse(request, "dashboard.html", {
         "projects": projects, "project": selected, "human": caller.human_name, "is_admin": caller.is_admin,
-        "protected": protected,
+        "protected": protected, "policy": policy,
     })
 
 

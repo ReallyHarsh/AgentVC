@@ -24,7 +24,11 @@ def touched_files(mirror: GitMirror, project_id: str, branch: str, base_sha: str
     head = f"refs/heads/{branch}"
     if branch != default_branch and mirror.has_branch(project_id, default_branch):
         default_ref = f"refs/heads/{default_branch}"
-        if mirror.merge_base(project_id, default_ref, head):
+        mb = mirror.merge_base(project_id, default_ref, head)
+        head_sha = mirror.run(project_id, "rev-parse", "--verify", "--quiet", head, check=False).stdout.strip()
+        # Only use default...branch while branch still has commits ahead of default_branch;
+        # after PR merge (mb == head_sha), fall back to base_sha..branch so scores stay accurate.
+        if mb and head_sha and mb != head_sha:
             return mirror.changed_files_three_dot(project_id, default_ref, head)
     base = base_sha if mirror.commit_exists(project_id, base_sha) else None
     if base is None:
