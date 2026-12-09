@@ -1,6 +1,4 @@
--- AgentVCS initial schema (README section 10).
--- Deviations from the brief, recorded in docs/decisions.md:
---   claims.lease_seconds, claims.approved_by, contracts.branch are added columns.
+-- AgentVCS initial schema.
 
 CREATE TABLE humans (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, token_hash TEXT NOT NULL UNIQUE,

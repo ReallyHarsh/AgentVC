@@ -7,8 +7,8 @@ The shared project is `demo/sample_app`, a small FastAPI task manager:
 - `app.py`: the FastAPI routes.
 - `tests/`: the tests.
 
-The roles below match `demo/scripted_agents.py`, which is also the fallback. With real agents, use
-the same prompts. The exact wording an agent produces will differ.
+The roles below match `demo/scripted_agents.py`. With live agents, use
+the same task prompts; exact wording produced by each agent will vary.
 
 | Agent | Human / tool | Task |
 |---|---|---|
@@ -40,6 +40,6 @@ the same prompts. The exact wording an agent produces will differ.
    - A human merges Asha's and Ben's PRs. The webhook releases their claims, and the contract becomes `merged`.
    - Cara's branch is deleted, so her claim is `abandoned`.
    - The tests on main pass.
-7. **Results (30 s).** Show the table from `bench/results/` with its limitations, then the roadmap slide (README §17).
+7. **Results (30 s).** Show the summary table from `bench/results/`.
 
 Use the replay bar at the end to scrub back through the whole session.

@@ -1,4 +1,4 @@
-"""The claim engine (README section 6). Check-and-claim runs in one serialized transaction."""
+"""The claim engine. Check-and-claim runs in one serialized transaction."""
 
 from __future__ import annotations
 
@@ -239,10 +239,12 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
     return out
 
 
-def _grant(uow: UnitOfWork, now: str, project_id: str, agent: Agent, req: ClaimInput,
-           paths: list[str], lease: int, analysis: _Analysis, forced_by: str | None = None) -> Claim:
-    for stale in analysis.takeovers.values():
+def _abandon_stale_takeovers(
+    uow: UnitOfWork, now: str, project_id: str, agent: Agent, intent: str, takeovers: dict[str, Claim]
+) -> None:
+    for stale in takeovers.values():
         stale.status = "abandoned"
+        stale.released_at = now
         uow.claims.update(stale)
         event_service.emit(uow, now, project_id, "claim.abandoned",
                            {"claim_id": stale.id, "reason": "lease expired; taken over", "by": agent.id},
@@ -251,8 +253,26 @@ def _grant(uow: UnitOfWork, now: str, project_id: str, agent: Agent, req: ClaimI
             uow, now, project_id, stale.agent_id, "claim_taken_over",
             f"Your stale claim {stale.id} was taken over by {agent.human_name} ({agent.tool}).",
             {"claim_id": stale.id, "by_agent": agent.id, "by_human": agent.human_name,
-             "paths": [p.path for p in stale.paths], "intent": req.intent},
+             "paths": [p.path for p in stale.paths], "intent": intent},
         )
+
+
+def _notify_shared_holders(
+    uow: UnitOfWork, now: str, project_id: str, agent: Agent, claim_id: str, intent: str,
+    shared_holders: dict[str, tuple[Claim, str]],
+) -> None:
+    for other, path in shared_holders.values():
+        notice_service.create(
+            uow, now, project_id, other.agent_id, "claim_overlap",
+            f"{agent.human_name} ({agent.tool}) claimed {path} exclusively; you depend on it.",
+            {"path": path, "claim_id": claim_id, "by_agent": agent.id, "by_human": agent.human_name,
+             "intent": intent, "your_claim_id": other.id},
+        )
+
+
+def _grant(uow: UnitOfWork, now: str, project_id: str, agent: Agent, req: ClaimInput,
+           paths: list[str], lease: int, analysis: _Analysis, forced_by: str | None = None) -> Claim:
+    _abandon_stale_takeovers(uow, now, project_id, agent, req.intent, analysis.takeovers)
 
     # Idempotent for the same agent: merge into its live claim on the same branch.
     own = [c for c in uow.claims.list(project_id, statuses=("active", "stale"), agent_id=agent.id)
@@ -288,13 +308,7 @@ def _grant(uow: UnitOfWork, now: str, project_id: str, agent: Agent, req: ClaimI
                 "claim": event_service.claim_snapshot(result, agent), "warnings": analysis.warnings,
             }, agent_id=agent.id, claim_id=result.id)
 
-    for other, path in analysis.shared_holders.values():
-        notice_service.create(
-            uow, now, project_id, other.agent_id, "claim_overlap",
-            f"{agent.human_name} ({agent.tool}) claimed {path} exclusively; you depend on it.",
-            {"path": path, "claim_id": result.id, "by_agent": agent.id, "by_human": agent.human_name,
-             "intent": req.intent, "your_claim_id": other.id},
-        )
+    _notify_shared_holders(uow, now, project_id, agent, result.id, req.intent, analysis.shared_holders)
     return result
 
 
@@ -450,20 +464,7 @@ def force(ctx: ServiceContext, caller: Caller, claim_id: str) -> dict[str, Any]:
         live = uow.claims.list(project.id, statuses=("active", "stale"))
         analysis = _analyze(uow, project.id, agent.id, paths, mode, live)
 
-        # Abandon stale takeovers if any
-        for stale in analysis.takeovers.values():
-            stale.status = "abandoned"
-            stale.released_at = now
-            uow.claims.update(stale)
-            event_service.emit(uow, now, project.id, "claim.abandoned",
-                               {"claim_id": stale.id, "reason": "lease expired; taken over", "by": agent.id},
-                               agent_id=stale.agent_id, claim_id=stale.id)
-            notice_service.create(
-                uow, now, project.id, stale.agent_id, "claim_taken_over",
-                f"Your stale claim {stale.id} was taken over by {agent.human_name} ({agent.tool}).",
-                {"claim_id": stale.id, "by_agent": agent.id, "by_human": agent.human_name,
-                 "paths": [p.path for p in stale.paths], "intent": contested.intent},
-            )
+        _abandon_stale_takeovers(uow, now, project.id, agent, contested.intent, analysis.takeovers)
 
         # Abandon displaced active exclusive claims and notify their owners
         displaced_ids = sorted({c["claim_id"] for c in analysis.conflicts})
@@ -501,13 +502,7 @@ def force(ctx: ServiceContext, caller: Caller, claim_id: str) -> dict[str, Any]:
             "claim": event_service.claim_snapshot(contested, agent), "forced_by": caller.human_name,
             "attempt_id": contested.id, "overridden_claims": displaced_ids,
         }, agent_id=agent.id, claim_id=contested.id)
-        for other, path in analysis.shared_holders.values():
-            notice_service.create(
-                uow, now, project.id, other.agent_id, "claim_overlap",
-                f"{agent.human_name} ({agent.tool}) claimed {path} exclusively; you depend on it.",
-                {"path": path, "claim_id": contested.id, "by_agent": agent.id, "by_human": agent.human_name,
-                 "intent": contested.intent, "your_claim_id": other.id},
-            )
+        _notify_shared_holders(uow, now, project.id, agent, contested.id, contested.intent, analysis.shared_holders)
         notice_service.create(uow, now, project.id, agent.id, "info",
                               f"Admin {caller.human_name} forced your contested claim {contested.id}.",
                               {"claim_id": contested.id, "attempt_id": contested.id})

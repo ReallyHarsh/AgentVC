@@ -1,4 +1,4 @@
-"""Claim-honesty score (README 11.2): claimed paths versus files actually changed.
+"""Claim-honesty score: claimed paths versus files actually changed.
 
 This measures ledger accuracy, not the agent: it is never presented as a verdict.
 """

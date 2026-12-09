@@ -1,4 +1,4 @@
-"""`avcs verify`: check changed files against the ledger (README section 8.3).
+"""`avcs verify`: check changed files against the ledger.
 
 The client computes `git diff --name-only base..head`; the server never sees code.
 """

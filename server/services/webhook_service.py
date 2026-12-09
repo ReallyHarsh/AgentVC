@@ -1,4 +1,4 @@
-"""GitHub webhook handling (README section 8.4). Signature checks live in the route."""
+"""GitHub webhook handling. Signature checks live in the route."""
 
 from __future__ import annotations
 

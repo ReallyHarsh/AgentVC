@@ -286,10 +286,6 @@ python -m pytest demo/sample_app/tests
 
 ## Documentation Index
 
-- [docs/architecture.md](file:///d:/IEEECS/InternalHack/docs/architecture.md) — Layer boundaries, request lifecycle, git usage, and module map
-- [docs/decisions.md](file:///d:/IEEECS/InternalHack/docs/decisions.md) — Design decisions, defaults, and addendum specifications
 - [docs/tool_integration.md](file:///d:/IEEECS/InternalHack/docs/tool_integration.md) — Per-tool MCP & rules integration details
-- [docs/demo_runbook.md](file:///d:/IEEECS/InternalHack/docs/demo_runbook.md) — Live/scripted demo setup, Docker, backups, and recording checklist
-- [demo/scenario.md](file:///d:/IEEECS/InternalHack/demo/scenario.md) — 4-minute stage walkthrough script
-- [docs/project_brief.md](file:///d:/IEEECS/InternalHack/docs/project_brief.md) — Original project brief and specification
-- [PROGRESS.md](file:///d:/IEEECS/InternalHack/PROGRESS.md) & [CHANGELOG.md](file:///d:/IEEECS/InternalHack/CHANGELOG.md) — Verification status and changelog
+- [docs/demo_runbook.md](file:///d:/IEEECS/InternalHack/docs/demo_runbook.md) — Live and scripted demo setup, Docker deployment, and backups
+- [demo/scenario.md](file:///d:/IEEECS/InternalHack/demo/scenario.md) — Stage walkthrough script

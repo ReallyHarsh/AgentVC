@@ -1,4 +1,4 @@
-"""One-command bootstrap for local demos (Addendum §4.2).
+"""One-command bootstrap for local demos.
 
 Creates a default admin, demo humans (asha, ben, cara), and registers a project
 in the database, printing ready-to-paste environment exports.

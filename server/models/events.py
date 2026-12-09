@@ -1,4 +1,4 @@
-"""Pydantic payload schema for every event type (README section 10.1)."""
+"""Pydantic payload schema for every event type."""
 
 from __future__ import annotations
 

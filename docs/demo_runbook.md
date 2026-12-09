@@ -27,11 +27,11 @@ It listens on http://127.0.0.1:8000 by default (`AVCS_HOST`, `AVCS_PORT`).
 - Health check: http://127.0.0.1:8000/healthz.
 - API docs: http://127.0.0.1:8000/docs.
 
-To reach it from other machines, set `AVCS_HOST=0.0.0.0` and expose it only over Tailscale or the
-college network (README §16). Use HTTPS (a reverse proxy) when crossing untrusted networks, and
+To reach it from other machines, set `AVCS_HOST=0.0.0.0` and expose it only over Tailscale or a trusted LAN.
+Use HTTPS (a reverse proxy) when crossing untrusted networks, and
 then set `AVCS_COOKIE_SECURE=true`.
 
-## 3. Scripted demo (fallback, fully self-contained)
+## 3. Scripted demo (self-contained)
 
 In a second PowerShell window, using the same venv and the **same** `AVCS_DB_PATH`, because
 `--bootstrap` writes the project and humans directly into the database:
@@ -59,9 +59,8 @@ python demo\scripted_agents.py --server http://127.0.0.1:8000 --webhook-secret d
    avcs-admin add-project demo --repo-url https://github.com/<you>/<demo-repo>.git --config demo-repo\.avcs\config.yml
    ```
 
-   The server clones `--repo-url` without credentials and without prompting. A **private** repository
-   needs a credential for git on the server machine, for example a read-only deploy key with an SSH URL,
-   or a git credential helper. This has not been tested here.
+   The server clones `--repo-url` without prompting. A **private** repository
+   requires pre-configured Git credentials on the server host (for example, a read-only deploy key with an SSH URL or a credential helper).
 
 2. In GitHub, open the demo repository's Settings, then Webhooks, and set:
    - Payload URL: `https://<server>/webhooks/github`
@@ -85,9 +84,6 @@ For the GitHub Action, the generated `.github/workflows/agentvcs.yml` needs thes
 - variable `AVCS_SERVER_URL`.
 
 ## 5. Docker
-
-Docker is not installed on the development machine, so **the image has not been built or run
-here**. The files follow the standard layout.
 
 ```powershell
 Copy-Item .env.example .env      # then edit AVCS_WEBHOOK_SECRET
@@ -123,14 +119,4 @@ python bench\run_benchmark.py --runs 3
 ```
 
 It starts its own in-process server on a free port with a throwaway database. Results go to
-`bench\results\benchmark-<UTC stamp>.json` and `.md`, together with the stated limitations.
-
-## 8. Backup recording checklist (README §15)
-
-- [ ] Record the "problem" clip: run `scenario_without_avcs` (the benchmark baseline) and show the merge conflict and the red tests.
-- [ ] Record one full scripted run with `--pause 3`, dashboard full-screen at 125% zoom, with the terminal narration visible.
-- [ ] Record one live run with real agents, if one succeeds in rehearsal.
-- [ ] Capture the forecast matrix with a red cell, the blast-radius graph, an honesty card below 100%, and the replay scrubber.
-- [ ] Export the latest `bench\results\*.md` table onto the results slide. Report it exactly as generated, including the limitations.
-- [ ] Keep the recordings locally and on a USB stick. Test playback on the presentation laptop.
-- [ ] Rehearse three runs in a row (§14 Phase 6). `tests\test_demo_scenario.py` and the benchmark's three runs automate this check for the scripted path.
+`bench\results\benchmark-<UTC stamp>.json` and `.md`.

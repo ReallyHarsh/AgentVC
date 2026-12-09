@@ -1,4 +1,4 @@
-"""The scripted demo scenario end to end (also covers Phase 5: forecast and honesty)."""
+"""The scripted demo scenario end to end (including merge forecast and honesty)."""
 
 from __future__ import annotations
 

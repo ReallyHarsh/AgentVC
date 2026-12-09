@@ -1,4 +1,4 @@
-"""Merge forecast matrix (README 11.1): `git merge-tree` across active, pushed branches."""
+"""Merge forecast matrix: `git merge-tree` across active, pushed branches."""
 
 from __future__ import annotations
 

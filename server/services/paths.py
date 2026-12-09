@@ -1,4 +1,4 @@
-"""Path normalization and overlap rules (README section 6.2 and 6.3).
+"""Path normalization and overlap rules.
 
 Pure functions with no server dependencies, so the CLI and MCP shim reuse them.
 """

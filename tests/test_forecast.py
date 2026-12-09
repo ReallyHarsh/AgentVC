@@ -1,4 +1,4 @@
-"""Merge forecast, claim-honesty score and situational briefs (Phase 5)."""
+"""Merge forecast, claim-honesty score, and situational briefs."""
 
 from __future__ import annotations
 

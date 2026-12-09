@@ -126,7 +126,7 @@ class AvcsClient:
                 save_cached_agent_id(self.session_root, self._session_key, self.agent_id)
         return self.agent_id
 
-    # ---- operations (README section 9) ----
+    # ---- operations ----
     def health(self) -> dict:
         return self._request("GET", "/healthz")
 

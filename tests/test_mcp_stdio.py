@@ -1,4 +1,4 @@
-"""Verify `avcs-mcp` emits pure JSON-RPC on stdout with zero stray log bytes (Addendum §2.5)."""
+"""Verify `avcs-mcp` emits pure JSON-RPC on stdout with zero stray log bytes."""
 
 from __future__ import annotations
 

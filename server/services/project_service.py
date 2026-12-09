@@ -8,7 +8,7 @@ from typing import Any
 import pathspec
 
 from server.services.common import Invalid, NotFound, ServiceContext
-from server.services.paths import InvalidPath, is_dir_prefix, normalize_path, overlaps
+from server.services.paths import InvalidPath, is_dir_prefix, overlaps
 from server.storage.interfaces import PathPolicy, Project, UnitOfWork
 
 PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

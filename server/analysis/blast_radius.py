@@ -1,4 +1,4 @@
-"""Blast radius of an interface contract (README 7.2).
+"""Blast radius of an interface contract.
 
 Python files are parsed with `ast` (never executed); other files use `git grep -w`.
 The result is a heuristic based on name matching: "likely impact", not a guarantee.

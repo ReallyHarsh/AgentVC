@@ -89,7 +89,7 @@ def _neighbors(a: str, b: str) -> bool:
 
 def get_brief(ctx: ServiceContext, caller: Caller, project_id: str, task: str,
               raw_paths: list[str]) -> str:
-    """Deterministic situational brief for an agent at task start (README 11.4)."""
+    """Deterministic situational brief for an agent at task start."""
     paths = normalize_paths(raw_paths) if raw_paths else []
     with ctx.storage.write() as uow:
         project_service.get_project(uow, project_id)

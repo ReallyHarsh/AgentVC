@@ -1,4 +1,4 @@
-"""Claim engine rules (README section 6) and Phase 1 acceptance criteria."""
+"""Claim engine rules and acceptance criteria."""
 
 from __future__ import annotations
 
