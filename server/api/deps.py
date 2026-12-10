@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import Depends, Header, Request
 
 from server.services import agent_service, auth_service
-from server.services.common import Caller, Forbidden, Invalid, ServiceContext
+from server.services.common import Caller, Forbidden, Invalid, ServiceContext, ServiceError
 
 COOKIE_NAME = "avcs_token"
 AGENT_HEADER = "X-Agent-Id"
@@ -36,7 +36,17 @@ def current_human(
     if token is None:
         token = request.cookies.get(COOKIE_NAME)
         if token and request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
-            raise Forbidden(f"cookie-authenticated requests must send the {CSRF_HEADER}: 1 header")
+            if not ctx.settings.dev_no_auth:
+                raise Forbidden(f"cookie-authenticated requests must send the {CSRF_HEADER}: 1 header")
+            token = None
+    if token is not None:
+        try:
+            return auth_service.authenticate(ctx, token)
+        except ServiceError:
+            if not ctx.settings.dev_no_auth:
+                raise
+    if ctx.settings.dev_no_auth:
+        return auth_service.default_admin_caller(ctx)
     return auth_service.authenticate(ctx, token)
 
 

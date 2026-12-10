@@ -41,5 +41,9 @@ def stream(request: Request, project: str = Query(min_length=1, max_length=64),
     return StreamingResponse(
         event_stream(request, ctx, project, start),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )

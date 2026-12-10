@@ -1,36 +1,36 @@
 /* AgentVCS Dashboard — Minimalist shadcn/ui-inspired Zinc Dark theme */
 :root {
   color-scheme: dark;
-  --bg: #09090b;
-  --card: #111114;
-  --card-header: #141418;
-  --elevated: #18181b;
-  --muted-bg: #1f1f23;
-  --border: #27272a;
-  --border-strong: #3f3f46;
-  --text: #fafafa;
-  --text-secondary: #d4d4d8;
-  --muted: #a1a1aa;
-  --subtle: #71717a;
+  --bg: #0c0d10;
+  --card: #14161b;
+  --card-header: #181b21;
+  --elevated: #1c1f26;
+  --muted-bg: #232730;
+  --border: #2a2e39;
+  --border-strong: #3e4454;
+  --text: #f4f4f5;
+  --text-secondary: #e4e4e7;
+  --muted: #b4bac6;
+  --subtle: #8b93a5;
 
   --primary: #fafafa;
   --primary-fg: #09090b;
 
-  --ok: #10b981;
-  --ok-bg: rgba(16, 185, 129, 0.12);
-  --ok-border: rgba(16, 185, 129, 0.28);
+  --ok: #34d399;
+  --ok-bg: rgba(52, 211, 153, 0.14);
+  --ok-border: var(--border);
 
-  --warn: #f59e0b;
-  --warn-bg: rgba(245, 158, 11, 0.12);
-  --warn-border: rgba(245, 158, 11, 0.28);
+  --warn: #fbbf24;
+  --warn-bg: rgba(251, 191, 36, 0.14);
+  --warn-border: var(--border);
 
-  --alert: #f43f5e;
-  --alert-bg: rgba(244, 63, 94, 0.12);
-  --alert-border: rgba(244, 63, 94, 0.28);
+  --alert: #fb7185;
+  --alert-bg: rgba(251, 113, 133, 0.14);
+  --alert-border: var(--border);
 
   --info: #38bdf8;
-  --info-bg: rgba(56, 189, 248, 0.12);
-  --info-border: rgba(56, 189, 248, 0.28);
+  --info-bg: rgba(56, 189, 248, 0.14);
+  --info-border: var(--border);
 
   --radius: 10px;
   --radius-sm: 6px;
@@ -43,7 +43,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  font: 14.5px/1.55 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
@@ -335,18 +335,18 @@ input:focus, select:focus, textarea:focus {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 13px 18px;
   background: var(--card-header);
   border-bottom: 1px solid var(--border);
 }
 
 .panel-body {
-  padding: 14px 16px;
+  padding: 16px 18px;
 }
 
 .panel h2 {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text);
@@ -391,16 +391,16 @@ input:focus, select:focus, textarea:focus {
 /* ---- Claims ---- */
 .claim {
   border: 1px solid var(--border);
-  border-left: 3px solid var(--subtle);
-  padding: 11px 12px;
-  margin-bottom: 8px;
+  padding: 13px 15px;
+  margin-bottom: 10px;
   background: var(--elevated);
   border-radius: 8px;
 }
 .claim:last-child { margin-bottom: 0; }
-.claim .who { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.claim .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
-.claim .paths { font-family: ui-monospace, Consolas, monospace; font-size: 12px; margin-top: 7px; display: flex; flex-wrap: wrap; gap: 6px; }
+.claim .who { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.agent-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.claim .meta { color: var(--muted); font-size: 12.5px; margin-top: 7px; }
+.claim .paths { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
 .claim .path-chip {
   display: inline-flex;
   align-items: center;
@@ -408,10 +408,10 @@ input:focus, select:focus, textarea:focus {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 2px 7px;
+  padding: 3px 8px;
 }
-.claim.stale { opacity: 0.6; }
-.claim.pending_approval { border-left-style: dashed; border-color: var(--warn-border); }
+.claim.stale { opacity: 0.65; }
+.claim.pending_approval { border-style: dashed; border-color: var(--border-strong); }
 .lease {
   float: right;
   font-family: ui-monospace, Consolas, monospace;
@@ -446,11 +446,11 @@ input:focus, select:focus, textarea:focus {
 .pill.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
 
 /* ---- Logs / Feeds ---- */
-.feed-list { max-height: 290px; overflow-y: auto; }
+.feed-list { max-height: 320px; overflow-y: auto; }
 .feed-item {
-  padding: 8px 4px;
+  padding: 10px 6px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 13.5px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -462,26 +462,25 @@ input:focus, select:focus, textarea:focus {
 .feed-item .t {
   color: var(--subtle);
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: 12px;
   flex-shrink: 0;
-  min-width: 62px;
+  min-width: 66px;
 }
 
 /* ---- Agent Cards ---- */
 .agents {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
+  gap: 14px;
 }
 .agent {
   border: 1px solid var(--border);
-  border-top: 3px solid var(--subtle);
   background: var(--elevated);
   border-radius: 8px;
-  padding: 14px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 .agent .agent-top {
   display: flex;
@@ -489,7 +488,7 @@ input:focus, select:focus, textarea:focus {
   align-items: flex-start;
   gap: 8px;
 }
-.agent .name { font-size: 15px; font-weight: 600; }
+.agent .name { font-size: 15.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
 .agent .score-row {
   display: flex;
   align-items: baseline;
@@ -619,6 +618,80 @@ td.self { background: var(--bg); color: var(--subtle); border-color: transparent
   font-size: 12.5px;
 }
 
+.connect-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 1100px) { .connect-grid { grid-template-columns: 1fr; } }
+
+.connect-box {
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.connect-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.connect-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.connect-box label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.connect-box input,
+.connect-box select {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--bg);
+}
+.connect-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.session-badge {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--ok-bg);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.action-output,
+.snippet {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .demo-stages {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -630,16 +703,13 @@ td.self { background: var(--bg); color: var(--subtle); border-color: transparent
 .stage {
   background: var(--elevated);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--subtle);
   border-radius: 8px;
-  padding: 12px;
+  padding: 13px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
 }
-.stage.done { border-left-color: var(--ok); }
-.stage.active { border-left-color: var(--warn); }
 .stage .head {
   display: flex;
   justify-content: space-between;

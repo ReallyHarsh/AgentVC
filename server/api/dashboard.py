@@ -21,10 +21,16 @@ class LoginBody(BaseModel):
 
 
 def _caller_or_none(request: Request, ctx: ServiceContext):
+    token = request.cookies.get(COOKIE_NAME)
     try:
-        return auth_service.authenticate(ctx, request.cookies.get(COOKIE_NAME))
+        if token:
+            return auth_service.authenticate(ctx, token)
     except ServiceError:
-        return None
+        if not ctx.settings.dev_no_auth:
+            return None
+    if ctx.settings.dev_no_auth:
+        return auth_service.default_admin_caller(ctx)
+    return None
 
 
 @router.get("/")
@@ -52,7 +58,9 @@ def dashboard(request: Request, project: str | None = None, ctx: ServiceContext 
 
 
 @router.get("/login")
-def login_page(request: Request):
+def login_page(request: Request, ctx: ServiceContext = Depends(get_ctx)):
+    if ctx.settings.dev_no_auth:
+        return RedirectResponse("/", status_code=303)
     return templates.TemplateResponse(request, "login.html", {})
 
 

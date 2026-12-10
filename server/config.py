@@ -25,6 +25,8 @@ class Settings:
     forecast_throttle_seconds: float = 3.0
     start_worker: bool = True
     cookie_secure: bool = False
+    dev_no_auth: bool = False
+    forwarded_allow_ips: str = "*"
     log_level: str = "INFO"
 
     @classmethod
@@ -37,5 +39,7 @@ class Settings:
             forecast_throttle_seconds=float(os.environ.get("AVCS_FORECAST_THROTTLE_SECONDS", "3")),
             start_worker=_env_bool("AVCS_START_WORKER", True),
             cookie_secure=_env_bool("AVCS_COOKIE_SECURE", False),
+            dev_no_auth=_env_bool("AVCS_DEV_NO_AUTH", False),
+            forwarded_allow_ips=os.environ.get("AVCS_FORWARDED_ALLOW_IPS", "*"),
             log_level=os.environ.get("AVCS_LOG_LEVEL", "INFO"),
         )

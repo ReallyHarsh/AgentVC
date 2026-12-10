@@ -37,13 +37,17 @@
       </form>
     </div>
     <div class="right">
-      <template x-if="isAdmin">
-        <div class="btn-group" x-cloak>
-          <button @click="syncMirror()" :disabled="syncing" x-text="syncing ? 'Syncing...' : 'Sync Mirror'"></button>
-          <button @click="showPolicies = !showPolicies" :class="showPolicies && 'active'">Policies</button>
-          <button @click="showDemo = !showDemo" :class="showDemo && 'active'">Presenter Mode</button>
-        </div>
-      </template>
+      <div class="btn-group">
+        <button @click="showConnect = !showConnect" :class="showConnect && 'active'"
+                x-text="session ? `Session: ${session.tool}` : 'Connect Session'"></button>
+        <template x-if="isAdmin">
+          <div style="display:contents;" x-cloak>
+            <button @click="syncMirror()" :disabled="syncing" x-text="syncing ? 'Syncing...' : 'Sync Mirror'"></button>
+            <button @click="showPolicies = !showPolicies" :class="showPolicies && 'active'">Policies</button>
+            <button @click="showDemo = !showDemo" :class="showDemo && 'active'">Presenter Mode</button>
+          </div>
+        </template>
+      </div>
       <span class="status-pill"><span class="dot" :class="connected && 'on'"></span><span x-text="connected ? 'Live' : 'Reconnecting'"></span></span>
       <span class="user-badge">{{ human }}{% if is_admin %} <span class="pill">admin</span>{% endif %}</span>
       <button @click="logout()">Sign out</button>
@@ -83,6 +87,97 @@
     </section>
 
     <main class="grid">
+      <section class="panel w12" x-show="showConnect" x-cloak>
+        <div class="panel-head">
+          <h2>Connect Agent Session (<span class="mono" x-text="project"></span>)</h2>
+          <span class="count" x-text="session ? `connected · ${session.agent_id}` : 'not connected'"></span>
+        </div>
+        <div class="panel-body">
+          <div class="connect-grid">
+            <form class="connect-box" @submit.prevent="connectSession()">
+              <div class="connect-title">1. Register Session on Server</div>
+              <div class="connect-row">
+                <label>
+                  <span>Tool</span>
+                  <select x-model="sessionForm.tool">
+                    <option value="antigravity">antigravity</option>
+                    <option value="claude_code">claude_code</option>
+                    <option value="codex">codex</option>
+                    <option value="opencode">opencode</option>
+                    <option value="custom">custom</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Branch / Label</span>
+                  <input type="text" x-model="sessionForm.label" placeholder="feat/laptop-a">
+                </label>
+              </div>
+              <div class="connect-actions">
+                <button class="primary" type="submit" :disabled="connecting" x-text="connecting ? 'Connecting...' : (session ? 'Reconnect Session' : 'Connect Session')"></button>
+                <button type="button" x-show="session" @click="disconnectSession()">Disconnect</button>
+              </div>
+              <template x-if="session">
+                <div class="session-badge">
+                  <span>Active <code>X-Agent-Id</code>: <strong class="mono" x-text="session.agent_id"></strong></span>
+                  <span class="small" x-text="`${session.human} (${session.tool}${session.label ? ' · ' + session.label : ''})`"></span>
+                </div>
+              </template>
+            </form>
+
+            <div class="connect-box">
+              <div class="connect-title">2. Quick Session Actions</div>
+              <template x-if="!session">
+                <div class="empty-box" style="padding:14px;">Connect a session on the left to claim paths, check locks, or read inbox notices from this browser.</div>
+              </template>
+              <template x-if="session">
+                <div class="quick-actions">
+                  <label>
+                    <span>Paths (comma-separated)</span>
+                    <input type="text" x-model="actionForm.paths" placeholder="app/auth.py, app/user.py">
+                  </label>
+                  <label>
+                    <span>Intent (for claim)</span>
+                    <input type="text" x-model="actionForm.intent" placeholder="Implement JWT auth">
+                  </label>
+                  <div class="connect-row">
+                    <label>
+                      <span>Mode</span>
+                      <select x-model="actionForm.mode">
+                        <option value="exclusive">exclusive</option>
+                        <option value="shared">shared</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>Branch</span>
+                      <input type="text" x-model="actionForm.branch" :placeholder="session.label || 'feat/my-task'">
+                    </label>
+                  </div>
+                  <div class="connect-actions">
+                    <button type="button" class="primary sm" @click="quickClaim()">Claim</button>
+                    <button type="button" class="sm" @click="quickCheck()">Check</button>
+                    <button type="button" class="sm" @click="quickInbox()">Check Inbox</button>
+                  </div>
+                  <div class="action-output" x-show="actionOutput" x-text="actionOutput"></div>
+                </div>
+              </template>
+            </div>
+
+            <div class="connect-box">
+              <div class="connect-title">3. Connect Another PC / MCP Tool</div>
+              <div class="small" style="color:var(--muted);">Run these on any teammate machine to join this server:</div>
+              <div class="snippet" x-text="cliConnectSnippet"></div>
+              <div class="connect-actions">
+                <button type="button" class="sm" @click="copyPrompt('cli-connect', cliConnectSnippet)"
+                        x-text="copiedStep === 'cli-connect' ? 'Copied!' : 'Copy CLI setup'"></button>
+                <button type="button" class="sm" @click="copyPrompt('mcp-env', mcpEnvSnippet)"
+                        x-text="copiedStep === 'mcp-env' ? 'Copied!' : 'Copy MCP env'"></button>
+              </div>
+              <div class="snippet" x-text="mcpEnvSnippet"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="panel w12" x-show="isAdmin && showDemo" x-cloak>
         <div class="panel-head">
           <h2>Live Demo Presenter Checklist (Antigravity + OpenCode)</h2>
@@ -143,9 +238,10 @@
         <div class="panel-body">
           <template x-if="!claimList.length"><div class="empty-box">No active claims. Agents claim paths here before editing.</div></template>
           <template x-for="c in claimList" :key="c.id">
-            <div class="claim" :class="c.status" :style="`border-left-color: ${color(c.agent_id)}`">
+            <div class="claim" :class="c.status">
               <span class="lease" x-text="lease(c)"></span>
               <div class="who">
+                <span class="agent-dot" :style="`background:${color(c.agent_id)}`"></span>
                 <span x-text="`${c.human} (${c.tool})`"></span>
                 <span class="pill forced" x-show="c.forced_by">FORCED</span>
                 <span class="pill pending" x-show="c.status === 'pending_approval'">NEEDS APPROVAL</span>
@@ -157,8 +253,8 @@
                 </template>
               </div>
               <div class="meta" x-text="`${c.intent}${c.branch ? '  ·  ' + c.branch : ''}  ·  ${c.id}`"></div>
-              <div x-show="isAdmin && live" style="margin-top:8px; display:flex; gap:6px;">
-                <button class="sm primary" x-show="c.status === 'pending_approval'" @click="approve(c)">Approve</button>
+              <div x-show="live && (isAdmin || (session && c.agent_id === session.agent_id))" style="margin-top:8px; display:flex; gap:6px;">
+                <button class="sm primary" x-show="isAdmin && c.status === 'pending_approval'" @click="approve(c)">Approve</button>
                 <button class="sm danger" @click="release(c)">Release</button>
               </div>
             </div>
@@ -195,10 +291,10 @@
           <div class="agents">
             <template x-if="!agentList.length"><div class="empty-box" style="grid-column:1/-1;">No agents connected yet. Run <code>get_ledger</code> or <code>avcs status</code> from a tool.</div></template>
             <template x-for="a in agentList" :key="a.id">
-              <div class="agent" :style="`border-top-color: ${a.color}`">
+              <div class="agent">
                 <div class="agent-top">
                   <div>
-                    <div class="name" x-text="a.human"></div>
+                    <div class="name"><span class="agent-dot" :style="`background:${a.color}`"></span><span x-text="a.human"></span></div>
                     <div class="small mono" x-text="`${a.tool}${a.label ? ' · ' + a.label : ''}`"></div>
                   </div>
                   <span class="pill" :class="a.active ? 'ok' : ''" x-text="`${a.active} active`"></span>
@@ -246,7 +342,7 @@
         </div>
       </section>
 
-      <section class="panel w5">
+      <section class="panel w12">
         <div class="panel-head">
           <h2>Merge Forecast Matrix</h2>
           <span class="count" x-text="`${forecastBranches.length} branch(es)`"></span>
@@ -264,27 +360,6 @@
             </template>
           </table>
           <p class="note">Only pushed branches are forecast via <code>git merge-tree</code>.</p>
-        </div>
-      </section>
-
-      <section class="panel w7">
-        <div class="panel-head">
-          <h2>Blast Radius</h2>
-          <span class="pill" x-show="contract" x-cloak x-text="contract && contract.status"></span>
-        </div>
-        <div class="panel-body">
-          <template x-if="!contract"><div class="empty-box">Appears when an agent declares an interface contract change.</div></template>
-          <div x-show="contract" x-cloak>
-            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-              <strong x-text="contract && `${contract.kind}: ${contract.target}`"></strong>
-              <span class="pill ok" x-show="contract && contract.new_symbol" x-text="contract && `-> ${contract.new_symbol}`"></span>
-            </div>
-            <div class="mono" style="color:var(--muted); margin-top:4px;" x-text="contract && `${contract.before || '?'}  ->  ${contract.after || '?'}`"></div>
-            <p class="note" x-show="contract && !contract.blast">Computing likely impact...</p>
-            <p class="note" style="color:var(--alert);" x-show="contract && contract.blast && contract.blast.error" x-text="contract && contract.blast && contract.blast.error"></p>
-          </div>
-          <div id="blast-graph" x-show="contract && contract.blast" x-cloak></div>
-          <p class="note" x-show="contract" x-cloak>Likely impact from Python <code>ast</code> &amp; <code>git grep</code>. Amber: claimed file, slate: unclaimed.</p>
         </div>
       </section>
 

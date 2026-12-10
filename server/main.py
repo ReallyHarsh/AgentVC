@@ -76,8 +76,14 @@ def create_app(settings: Settings | None = None, ctx: ServiceContext | None = No
         return JSONResponse({"detail": "invalid request", "errors": errors}, status_code=422)
 
     @app.get("/healthz", tags=["ops"])
+    @app.get("/health", tags=["ops"])
     def healthz():
         return {"ok": True, "time": ctx.now()}
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        from fastapi import Response
+        return Response(status_code=204)
 
     for module in (agents, claims, ledger, contracts, inbox, events, verify, webhooks, admin, dashboard):
         app.include_router(module.router)
@@ -91,8 +97,13 @@ def run() -> None:
 
     import uvicorn
 
-    uvicorn.run(create_app(), host=os.environ.get("AVCS_HOST", "127.0.0.1"),
-                port=int(os.environ.get("AVCS_PORT", "8000")), proxy_headers=True)
+    uvicorn.run(
+        create_app(),
+        host=os.environ.get("AVCS_HOST", "127.0.0.1"),
+        port=int(os.environ.get("AVCS_PORT", "8000")),
+        proxy_headers=True,
+        forwarded_allow_ips=os.getenv("AVCS_FORWARDED_ALLOW_IPS", "*"),
+    )
 
 
 def __getattr__(name: str):

@@ -73,7 +73,7 @@ def save_credentials(server_url: str, token: str) -> Path:
     path = credentials_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     creds = load_credentials()
-    creds[server_url.rstrip("/")] = token
+    creds[server_url.strip().rstrip("/")] = token
     path.write_text(json.dumps(creds, indent=2), encoding="utf-8")
     try:
         os.chmod(path, 0o600)
@@ -167,8 +167,8 @@ class Workspace:
 def load_workspace(start: Path | None = None, tool: str | None = None) -> Workspace:
     root = find_root(start)
     config = load_config(root)
-    server_url = (os.environ.get("AVCS_SERVER_URL") or config.get("server_url") or "").rstrip("/")
-    project = os.environ.get("AVCS_PROJECT") or config.get("project") or ""
+    server_url = (os.environ.get("AVCS_SERVER_URL") or config.get("server_url") or "").strip().rstrip("/")
+    project = (os.environ.get("AVCS_PROJECT") or config.get("project") or "").strip()
     token = os.environ.get("AVCS_TOKEN") or (load_credentials().get(server_url) if server_url else None)
     tool_name = (tool or os.environ.get("AVCS_TOOL") or "custom").lower()
     label = os.environ.get("AVCS_AGENT_LABEL") or current_branch(root) or "default"

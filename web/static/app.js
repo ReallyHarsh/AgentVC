@@ -40,7 +40,13 @@ function dashboard(project, isAdmin) {
     message: "",
     showPolicies: false,
     showDemo: false,
+    showConnect: false,
+    connecting: false,
     syncing: false,
+    session: null,
+    sessionForm: { tool: "antigravity", label: "" },
+    actionForm: { paths: "", intent: "", mode: "exclusive", branch: "" },
+    actionOutput: "",
     noticeOpen: {},
     noticeDrafts: {},
     copiedStep: null,
@@ -55,6 +61,7 @@ function dashboard(project, isAdmin) {
 
     async init() {
       if (!this.project) return;
+      this.loadSession();
       setInterval(() => { this.now = Date.now(); }, 1000);
       let since = 0;
       for (;;) {
@@ -191,16 +198,143 @@ function dashboard(project, isAdmin) {
     time(ts) { return ts ? ts.slice(11, 19) : ""; },
     color: agentColor,
 
+    // ---- agent session connect ----
+    _sessionStorageKey() {
+      return `avcs_session:${this.project}`;
+    },
+    loadSession() {
+      try {
+        const raw = sessionStorage.getItem(this._sessionStorageKey());
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.agent_id && parsed.project === this.project) {
+          this.session = parsed;
+          this.sessionForm.tool = parsed.tool || "antigravity";
+          this.sessionForm.label = parsed.label || "";
+          if (!this.actionForm.branch && parsed.label) this.actionForm.branch = parsed.label;
+        }
+      } catch (err) { this.session = null; }
+    },
+    async connectSession() {
+      this.connecting = true;
+      this.actionOutput = "";
+      try {
+        const label = (this.sessionForm.label || "").trim() || null;
+        const res = await api("/agents/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify({ project: this.project, tool: this.sessionForm.tool || "custom", label }),
+        });
+        this.session = res;
+        sessionStorage.setItem(this._sessionStorageKey(), JSON.stringify(res));
+        if (!this.actionForm.branch && res.label) this.actionForm.branch = res.label;
+        this.message = `Connected session ${res.agent_id} (${res.human} / ${res.tool})`;
+        this.refreshStats();
+      } catch (err) {
+        this.message = `Session connect failed: ${err.message}`;
+      } finally {
+        this.connecting = false;
+      }
+    },
+    disconnectSession() {
+      this.session = null;
+      this.actionOutput = "";
+      try { sessionStorage.removeItem(this._sessionStorageKey()); } catch (err) {}
+      this.message = "Disconnected browser agent session";
+    },
+    _parsedPaths() {
+      return (this.actionForm.paths || "").split(",").map((s) => s.trim()).filter(Boolean);
+    },
+    async quickClaim() {
+      if (!this.session) return;
+      const paths = this._parsedPaths();
+      if (!paths.length || !this.actionForm.intent.trim()) {
+        this.actionOutput = "Enter at least one path and an intent.";
+        return;
+      }
+      try {
+        const branch = (this.actionForm.branch || this.session.label || "").trim() || null;
+        const res = await api("/claims", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1", "X-Agent-Id": this.session.agent_id },
+          body: JSON.stringify({
+            paths,
+            intent: this.actionForm.intent.trim(),
+            mode: this.actionForm.mode || "exclusive",
+            branch,
+          }),
+        });
+        if (res.status === "contested") {
+          const holder = res.conflicts && res.conflicts[0] ? res.conflicts[0].held_by : null;
+          const who = holder ? `${holder.human} (${holder.tool})` : "another agent";
+          this.actionOutput = `CONTESTED with ${who}: ${res.suggestion || "pick different paths"}`;
+        } else {
+          this.actionOutput = `${res.status.toUpperCase()} (${res.claim_id})`;
+        }
+      } catch (err) {
+        this.actionOutput = `Claim error: ${err.message}`;
+      }
+    },
+    async quickCheck() {
+      if (!this.session) return;
+      const paths = this._parsedPaths();
+      if (!paths.length) {
+        this.actionOutput = "Enter paths to check.";
+        return;
+      }
+      try {
+        const res = await api("/claims/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1", "X-Agent-Id": this.session.agent_id },
+          body: JSON.stringify({ paths }),
+        });
+        this.actionOutput = res.allowed
+          ? "Allowed: paths are free."
+          : `Held by ${res.held_by.map((h) => `${h.human} (${h.tool})`).join(", ")}`;
+      } catch (err) {
+        this.actionOutput = `Check error: ${err.message}`;
+      }
+    },
+    async quickInbox() {
+      if (!this.session) return;
+      try {
+        const list = await api("/inbox?mark_read=true", {
+          headers: { "X-Agent-Id": this.session.agent_id },
+        });
+        this.actionOutput = list.length
+          ? list.map((n) => `[${n.kind}] ${(n.payload && n.payload.summary) || ""}`).join("\n")
+          : "Inbox empty.";
+      } catch (err) {
+        this.actionOutput = `Inbox error: ${err.message}`;
+      }
+    },
+    get cliConnectSnippet() {
+      const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8000";
+      const tool = this.sessionForm.tool || "antigravity";
+      return `avcs init --server ${origin} --project ${this.project} --mcp ${tool}\navcs hooks install\navcs login --server ${origin}`;
+    },
+    get mcpEnvSnippet() {
+      const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8000";
+      const tool = this.sessionForm.tool || "antigravity";
+      const lbl = (this.sessionForm.label || "").trim();
+      return `AVCS_SERVER_URL=${origin}\nAVCS_PROJECT=${this.project}\nAVCS_TOOL=${tool}${lbl ? `\nAVCS_AGENT_LABEL=${lbl}` : ""}`;
+    },
+
     // ---- admin actions ----
-    async act(path, label) {
+    async act(path, label, extraHeaders) {
       if (!confirm(`${label}?`)) return;
       try {
-        await api(path, { method: "POST", headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
-                          body: "{}" });
+        const headers = Object.assign({ "Content-Type": "application/json", "X-AVCS-CSRF": "1" }, extraHeaders || {});
+        await api(path, { method: "POST", headers, body: "{}" });
         this.message = `${label}: done`;
       } catch (err) { this.message = `${label}: ${err.message}`; }
     },
-    release(c) { this.act(`/claims/${c.id}/release`, `Release ${c.human}'s claim ${c.id}`); },
+    release(c) {
+      const headers = (!this.isAdmin && this.session && c.agent_id === this.session.agent_id)
+        ? { "X-Agent-Id": this.session.agent_id }
+        : {};
+      this.act(`/claims/${c.id}/release`, `Release ${c.human}'s claim ${c.id}`, headers);
+    },
     approve(c) { this.act(`/claims/${c.id}/approve`, `Approve ${c.human}'s protected claim ${c.id}`); },
     force(f) { this.act(`/claims/${f.claim_id || f.attempt_id}/force`, `Force the contested claim ${f.claim_id || f.attempt_id}`); },
     async syncMirror() {

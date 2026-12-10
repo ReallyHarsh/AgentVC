@@ -55,3 +55,13 @@ def authenticate(ctx: ServiceContext, token: str | None) -> Caller:
     if human is None or not hmac.compare_digest(human.token_hash, digest):
         raise Unauthorized("invalid token")
     return Caller(human_id=human.id, human_name=human.name, is_admin=human.is_admin)
+
+
+def default_admin_caller(ctx: ServiceContext) -> Caller:
+    """Return (or create) the local 'admin' user when AVCS_DEV_NO_AUTH is enabled."""
+    with ctx.storage.write() as uow:
+        human = uow.humans.get_by_name("admin")
+        if human is None:
+            human = Human(new_id("h"), "admin", hash_token(new_token()), True, ctx.now())
+            uow.humans.add(human)
+    return Caller(human_id=human.id, human_name=human.name, is_admin=human.is_admin)

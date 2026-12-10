@@ -1,9 +1,20 @@
-# One service; the SQLite database and repository mirrors live on the `avcs-data` volume.
+# Single-node production-equivalent container; SQLite + repo mirrors live on `avcs-data`.
 services:
   agentvcs:
     build: .
     image: agentvcs:latest
-    env_file: .env            # copy .env.example to .env first
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AVCS_HOST: "0.0.0.0"
+      AVCS_PORT: "8000"
+      AVCS_DB_PATH: "/data/avcs.db"
+      AVCS_MIRROR_DIR: "/data/mirrors"
+      AVCS_DEV_NO_AUTH: "false"
+      AVCS_START_WORKER: "true"
+      AVCS_WEBHOOK_SECRET: "${AVCS_WEBHOOK_SECRET:-}"
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
     ports:
       - "8000:8000"
     volumes:

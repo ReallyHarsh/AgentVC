@@ -15,7 +15,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from cli.client import ApiError, AvcsClient, Unreachable
+from cli.client import ApiError, AvcsClient, Unreachable, format_api_error
 from cli.workspace import Workspace, WorkspaceError, expand_paths, load_workspace
 
 INSTRUCTIONS = (
@@ -53,8 +53,8 @@ def _call(fn, *args, **kwargs):
     except Unreachable as exc:
         raise ToolError(f"{exc}. Tell your human; do not edit contested files meanwhile.") from exc
     except ApiError as exc:
-        detail = exc.detail.get("detail", exc.detail) if isinstance(exc.detail, dict) else exc.detail
-        raise ToolError(f"AgentVCS refused the request ({exc.status}): {detail}") from exc
+        server_url = _state["ws"].server_url if "ws" in _state else ""
+        raise ToolError(format_api_error(exc, server_url)) from exc
     except WorkspaceError as exc:
         raise ToolError(str(exc)) from exc
 

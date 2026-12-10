@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 import typer
 
-from cli.client import ApiError, AvcsClient, Unreachable
+from cli.client import ApiError, AvcsClient, Unreachable, format_api_error
 from cli.workspace import (
     WorkspaceError, changed_files, expand_paths, load_workspace, push_ranges, save_credentials,
     staged_files, git,
@@ -32,7 +32,7 @@ app.add_typer(webhook_app, name="webhook")
 
 EXIT_CONTESTED = 3
 EXIT_NEEDS_APPROVAL = 4
-HOOK_TIMEOUT = 2.0
+HOOK_TIMEOUT = 5.0
 
 
 def _out(data: Any, as_json: bool, text: str | None = None) -> None:
@@ -49,7 +49,7 @@ def _fail(message: str, code: int = 1) -> None:
     raise typer.Exit(code)
 
 
-def _client(timeout: float = 10.0):
+def _client(timeout: float = 20.0):
     ws = load_workspace()
     if not ws.server_url:
         _fail("No server configured: run `avcs init` or set AVCS_SERVER_URL.")
@@ -66,8 +66,7 @@ def _call(fn, *args, **kwargs):
     except Unreachable as exc:
         _fail(str(exc))
     except ApiError as exc:
-        detail = exc.detail.get("detail", exc.detail) if isinstance(exc.detail, dict) else exc.detail
-        _fail(f"Server refused ({exc.status}): {detail}")
+        _fail(format_api_error(exc))
     except (WorkspaceError, ValueError) as exc:
         _fail(str(exc))
 
@@ -128,7 +127,7 @@ def login(
 ):
     """Store your personal token for a server (in ~/.avcs/credentials.json)."""
     ws = load_workspace()
-    url = (server or ws.server_url).rstrip("/")
+    url = (server or ws.server_url).strip().rstrip("/")
     if not url:
         _fail("Give --server or run inside a repo with .avcs/config.yml.")
     token = token or typer.prompt("AgentVCS token", hide_input=True)

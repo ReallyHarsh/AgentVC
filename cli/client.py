@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
+
+import httpx
 
 from cli.workspace import Workspace, load_cached_agent_id, save_cached_agent_id, session_cache_key
-
-if TYPE_CHECKING:
-    import httpx
 
 
 class ApiError(RuntimeError):
@@ -22,22 +18,35 @@ class ApiError(RuntimeError):
         self.detail = detail
 
 
+def format_api_error(exc: ApiError, server_url: str = "") -> str:
+    """Turn HTTP API errors into clear, actionable guidance for CLI and MCP users."""
+    detail = exc.detail.get("detail", exc.detail) if isinstance(exc.detail, dict) else exc.detail
+    if exc.status == 401:
+        target = f" --server {server_url}" if server_url else ""
+        return f"Server refused (401): {detail}. Run `avcs login{target}` or check AVCS_TOKEN."
+    if exc.status == 403:
+        return f"Server refused (403): {detail}. Check that your user has permission for this action."
+    return f"Server refused ({exc.status}): {detail}"
+
+
 class Unreachable(RuntimeError):
     pass
 
 
 class AvcsClient:
     def __init__(self, server_url: str, token: str | None, project: str, tool: str = "custom",
-                 label: str | None = None, timeout: float = 10.0, transport: httpx.BaseTransport | None = None,
-                 session_root: Path | None = None):
-        if not server_url:
+                 label: str | None = None, timeout: float = 20.0, connect_timeout: float = 5.0,
+                 transport: httpx.BaseTransport | None = None, session_root: Path | None = None):
+        normalized = (server_url or "").strip().rstrip("/")
+        if not normalized:
             raise ValueError("server URL is not configured (AVCS_SERVER_URL or .avcs/config.yml)")
-        self.server_url = server_url.rstrip("/")
+        self.server_url = normalized
         self.project = project
         self.tool = tool
         self.label = label
         self.token = token
         self.timeout = timeout
+        self.connect_timeout = connect_timeout
         self.session_root = session_root
         self._session_key = session_cache_key(self.server_url, project, tool, label, token)
         self.agent_id: str | None = (load_cached_agent_id(session_root, self._session_key)
@@ -46,16 +55,14 @@ class AvcsClient:
         self._base_headers = {"User-Agent": "avcs-client/0.1"}
         if token:
             self._base_headers["Authorization"] = f"Bearer {token}"
-        self._http = None
-        if transport is not None:
-            import httpx
-
-            self._http = httpx.Client(
-                base_url=self.server_url, headers=self._base_headers, timeout=timeout, transport=transport,
-            )
+        http_timeout = httpx.Timeout(timeout, connect=min(connect_timeout, timeout),
+                                     write=timeout, pool=min(connect_timeout, timeout))
+        self._http = httpx.Client(
+            base_url=self.server_url, headers=self._base_headers, timeout=http_timeout, transport=transport,
+        )
 
     @classmethod
-    def from_workspace(cls, ws: Workspace, timeout: float = 10.0) -> "AvcsClient":
+    def from_workspace(cls, ws: Workspace, timeout: float = 20.0) -> "AvcsClient":
         return cls(ws.server_url, ws.token, ws.project, ws.tool, ws.label, timeout=timeout, session_root=ws.root)
 
     def close(self) -> None:
@@ -63,33 +70,19 @@ class AvcsClient:
             self._http.close()
 
     def _send_once(self, method: str, path: str, headers: dict[str, str], **kwargs: Any) -> tuple[int, str, str]:
-        merged = {**self._base_headers, **headers}
-        if self._http is not None:
-            import httpx
-
-            try:
-                resp = self._http.request(method, path, headers=headers, **kwargs)
-            except httpx.TransportError as exc:
-                raise Unreachable(f"AgentVCS server unreachable: {exc}") from exc
-            return resp.status_code, resp.headers.get("content-type", ""), resp.text
-
-        url = f"{self.server_url}{path}"
-        params = kwargs.get("params")
-        if params:
-            url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
-        data: bytes | None = None
-        if "json" in kwargs and kwargs["json"] is not None:
-            data = json.dumps(kwargs["json"]).encode("utf-8")
-            merged["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=data, headers=merged, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return resp.status, resp.headers.get("Content-Type", ""), resp.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace") if exc.fp else str(exc)
-            return exc.code, exc.headers.get("Content-Type", "") if exc.headers else "", body
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise Unreachable(f"AgentVCS server unreachable: {exc}") from exc
+            resp = self._http.request(method, path, headers=headers, **kwargs)
+        except httpx.TimeoutException as exc:
+            raise Unreachable(
+                f"AgentVCS server timed out at {self.server_url} ({exc}). "
+                "Check network connectivity or server load."
+            ) from exc
+        except httpx.TransportError as exc:
+            raise Unreachable(
+                f"AgentVCS server unreachable at {self.server_url} ({exc}). "
+                "Check the server URL, network connection, and that the server is running."
+            ) from exc
+        return resp.status_code, resp.headers.get("content-type", ""), resp.text
 
     def _request(self, method: str, path: str, agent: bool = False, **kwargs: Any) -> Any:
         headers = dict(kwargs.pop("headers", {}))

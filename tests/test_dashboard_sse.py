@@ -167,3 +167,40 @@ def test_dashboard_admin_notice_policies_and_sync(world):
     from server.services import notice_service
     inbox = notice_service.inbox(world.ctx, a)
     assert len(inbox) == 1 and "Pause auth" in inbox[0]["payload"]["summary"]
+
+
+def test_dashboard_browser_agent_session_connect_and_claim(world):
+    """Any authenticated user can connect an agent session from the dashboard and claim/release paths."""
+    world.human("asha")
+    app = create_app(ctx=world.ctx, inline_analysis=True)
+    with TestClient(app) as client:
+        client.post("/login", json={"token": world.tokens["asha"]})
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "Connect Agent Session" in page.text
+
+        # Missing CSRF header is rejected for cookie-authenticated session creation
+        assert client.post("/agents/session", json={"project": "demo", "tool": "antigravity"}).status_code == 403
+
+        sess = client.post(
+            "/agents/session",
+            json={"project": "demo", "tool": "antigravity", "label": "feat/ui"},
+            headers={"X-AVCS-CSRF": "1"},
+        )
+        assert sess.status_code == 200
+        agent_id = sess.json()["agent_id"]
+
+        claim = client.post(
+            "/claims",
+            json={"paths": ["app/ui.py"], "intent": "Wire session UI", "mode": "exclusive", "branch": "feat/ui"},
+            headers={"X-AVCS-CSRF": "1", "X-Agent-Id": agent_id},
+        )
+        assert claim.status_code == 200 and claim.json()["status"] == "granted"
+        claim_id = claim.json()["claim_id"]
+
+        released = client.post(
+            f"/claims/{claim_id}/release",
+            json={"summary": "done"},
+            headers={"X-AVCS-CSRF": "1", "X-Agent-Id": agent_id},
+        )
+        assert released.status_code == 200 and released.json()["ok"] is True
