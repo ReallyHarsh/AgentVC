@@ -184,6 +184,23 @@ avcs bootstrap --project demo --repo-url /path/to/origin.git
 # or: python -m server.bootstrap --project demo
 ```
 
+### Revoking access
+
+Admins can revoke access from the dashboard (**Access** page) or the server machine. There are two levels, and the server enforces both:
+
+```bash
+avcs-admin revoke-human ben --reason "left the project"   # token refused everywhere (401); live claims abandoned
+avcs-admin restore-human ben                              # same token works again (rotate-token if it may have leaked)
+avcs-admin list-humans                                    # shows who is revoked, when and by whom
+```
+
+- **Revoking a person** disables their personal token for the REST API, CLI, MCP, CI and the dashboard. Open dashboard tabs are signed out within a few seconds, because the live event stream re-checks access.
+- **Revoking an agent session** (dashboard only) refuses that session's `X-Agent-Id` with 403. The same tool and label cannot register again until it is restored. The person's other sessions keep working.
+- Either way, the revoked agents' active, stale and pending claims are abandoned so teammates are not blocked. `agent.revoked` / `human.revoked` events are recorded on the ledger.
+- Guardrails: admins cannot revoke themselves, and the last active admin cannot be revoked.
+
+The REST endpoints are `POST /agents/{agent_id}/revoke|restore` and `POST /admin/humans/{name}/revoke|restore` (admin only), plus `GET /admin/humans`.
+
 > **Private repositories:** `GitMirror` runs `git clone --mirror` non-interactively. For private repos, configure a read-only SSH deploy key or git credential helper on the server machine.
 
 ---
@@ -231,20 +248,28 @@ avcs webhook simulate --event push --branch feat/my-task  # Offline webhook simu
 
 ## Using the Dashboard
 
-Open `http://127.0.0.1:8000` and sign in with any human token (all frontend JS/CSS assets are vendored locally in `web/static/vendor/` so the dashboard works offline). The dashboard uses a sidebar for navigation. Every page has its own URL fragment (`#claims`, `#forecast`, ...), so pages can be bookmarked. The top bar shows the project, the repository and default branch, the online agents, the live/replay status, a dark/light theme toggle and a notification bell for collisions, blocks, approvals and forecast conflicts.
+Open `http://127.0.0.1:8000` and sign in with any human token (all frontend JS/CSS assets are vendored locally in `web/static/vendor/` so the dashboard works offline). The dashboard is dark by default and has a light theme. A sidebar groups the pages; every page has its own URL fragment (`#claims`, `#warnings`, ...), so pages can be bookmarked. The top bar shows the project, the repository and default branch, the online agents, the live/replay status and a notification bell for collisions, blocks, revocations, approvals and forecast conflicts.
 
-- **Overview:** Six tiles computed from the ledger (agents, active claims, stale claims, pending approvals, current conflicts, events). Below them are an activity chart, the claim status breakdown, a "Needs attention" list, recent activity and the agent roster.
-- **Claims:** Claims grouped into awaiting approval, active and stale. You can filter by status or search by path, agent or branch. Each card shows the owner, branch, paths, claim mode and a lease progress bar. Admins can **Approve** protected claims; any claim can be **Released**. Both actions ask for confirmation first.
-- **Conflicts:** Collisions, verify blocks, undeclared edits and approvals. Each item is labelled open or resolved and has a "Replay to here" link. Admins can **Force** a contested attempt; you must type `force` to confirm. The server refuses Force on protected paths.
-- **Agents:** One card per tool session. It shows presence, claims, unread notices, the honesty meter, claimed paths and undeclared edits. Admins can use **Send notice**.
-- **Repository:** Path activity grouped by directory, with a heat scale, a collision marker and protected-path markers.
-- **Merge forecast:** A risk matrix of `git merge-tree` results between active branches (conflict / overlap / clean / not pushed), plus a ranked list of branch pairs.
-- **Blast radius:** Declared contracts with a before/after diff and impact counts. The Cytoscape impact graph supports hover highlighting, node details, zoom and fit.
-- **Inbox & decisions:** Agent notices (with an unread filter) and the shared decision log.
-- **Event history:** A searchable, filterable table of every ledger event. Click a row to see its JSON payload, or jump to that point in replay.
-- **Connect session:** Copy-ready CLI and MCP setup snippets, with quick claim/check/inbox actions.
-- **Admin:** **Sync Mirror** (`POST /admin/sync`), project policies (`PUT /projects/{id}/policies`) with a diff of pending changes, presenter mode, and the **Live Demo Presenter Checklist**. A policy change asks for confirmation, and loosening a protection is flagged as a dangerous change.
-- **Replay bar:** Step, play/pause or scrub through the event log. Ticks on the bar mark conflicts and blocks. Admin actions are disabled while replaying.
+**Workspace**
+- **Overview:** Six tiles computed from the ledger (agents, active claims, stale claims, pending approvals, current conflicts, events). Below them are an activity chart, the claim status breakdown, a "Needs attention" list (including critical agent warnings), recent activity and the agent roster.
+- **Agents:** One card per tool session, showing presence, claims, unread notices, warning count, the honesty meter, claimed paths and undeclared edits. Admins can **Send notice** (as an info notice or a recorded **warning**) and **Revoke** or **Restore** a session.
+- **Access:** Every agent session and person, with their access status (active, session revoked, owner revoked), who revoked them, when and why. Admins can revoke or restore them; see [Revoking access](#revoking-access).
+
+**Coordination**
+- **Claims:** Awaiting approval, active, stale and recently released or abandoned claims. You can filter or search, and claims another agent was refused against carry a **Contested** badge. Admins can **Approve** protected claims; any live claim can be **Released**. Both actions ask for confirmation first.
+- **Conflicts:** Collisions, verify blocks, undeclared edits and approvals. Each item is labelled open or resolved. Admins can **Force** a contested attempt; you must type `force` to confirm.
+- **Agent warnings:** Coordination rule breaks per agent, with severity, reason, files and time. Severities are Critical, High, Medium and Low. Every warning is derived from a ledger event: refused claims, edits without or outside a claim, protected-path edits, expired leases, admin warnings and revocations. Warnings follow the replay position.
+
+**Analysis**
+- **Repository heatmap:** Path activity grouped by directory, with a heat scale and collision and protected-path markers.
+- **Interface contracts:** Declared signature, schema and route changes with author, branch, before/after diff, status (proposed / committed / merged) and an impact summary.
+- **Blast radius:** For one contract, shows the **direct impact** (files that reference the target, found with Python `ast` and `git grep`) and the **downstream agents** (those holding claims on those files, who are notified). An interactive Cytoscape graph supports hover tracing, node details, zoom and fit. Pending, failed and empty analyses are shown as such. Transitive dependencies are not computed.
+- **Merge forecast:** A `git merge-tree` risk matrix between active branches, plus a ranked list of branch pairs.
+
+**Activity and tools**
+- **Decisions & inbox:** The shared decision log and the notices delivered to agents.
+- **History & replay:** A searchable table of every ledger event with its JSON payload. The replay bar at the bottom steps, plays or scrubs through history; admin actions are disabled while replaying.
+- **Connect session** and **Administration:** CLI/MCP setup snippets, **Sync Mirror**, project policies (with a diff of pending changes), presenter mode and the **Live Demo Presenter Checklist**.
 
 ---
 

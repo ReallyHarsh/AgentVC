@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from server.services import event_service, lease_service, notice_service, project_service
+from server.services import access_service, event_service, lease_service, notice_service, project_service
 from server.services.common import (
     Caller, Forbidden, Invalid, NotFound, ServiceContext, add_seconds, new_id,
 )
@@ -30,6 +30,9 @@ def register_session(ctx: ServiceContext, caller: Caller, project_id: str, tool:
         project = project_service.get_project(uow, project_id)
         existing_count = len(uow.agents.list(project.id))
         agent = uow.agents.upsert(Agent(new_id("a"), project.id, caller.human_id, tool, label, None))
+        if agent.revoked_at:
+            raise Forbidden(f"agent session {agent.id} ({tool}{' ' + label if label else ''}) "
+                            "has been revoked by an admin")
         is_new = len(uow.agents.list(project.id)) != existing_count
         previous_seen = agent.last_seen
         uow.agents.touch(agent.id, now)
@@ -50,6 +53,8 @@ def resolve_agent(ctx: ServiceContext, caller: Caller, agent_id: str) -> Caller:
             raise NotFound(f"agent {agent_id} not found; register a session first")
         if agent.human_id != caller.human_id:
             raise Forbidden("agent session belongs to another human")
+        if agent.revoked_at:
+            raise Forbidden(f"agent session {agent.id} has been revoked by an admin")
         lease_service.touch_agent(uow, agent.id, agent.project_id, ctx.now())
     return Caller(human_id=caller.human_id, human_name=caller.human_name, is_admin=caller.is_admin,
                   agent_id=agent.id, project_id=agent.project_id, tool=agent.tool, label=agent.label)
@@ -78,6 +83,7 @@ def list_agents(ctx: ServiceContext, project_id: str) -> list[dict[str, Any]]:
                 "active_claims": sum(1 for c in active if c.agent_id == agent.id),
                 "honesty_score": agent_score(uow, agent.id),
                 "undeclared_recent": sorted({f for r in records for f in r.undeclared}),
+                **access_service.agent_status(agent),
             })
         return out
 

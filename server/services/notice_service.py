@@ -8,7 +8,7 @@ from server.services import event_service
 from server.services.common import Caller, Invalid, ServiceContext, new_id
 from server.storage.interfaces import Notice, UnitOfWork
 
-NOTICE_KINDS = {"contract_change", "claim_overlap", "claim_taken_over", "approval", "info"}
+NOTICE_KINDS = {"contract_change", "claim_overlap", "claim_taken_over", "approval", "info", "warning"}
 
 
 def create(uow: UnitOfWork, ts: str, project_id: str, to_agent: str, kind: str, summary: str,

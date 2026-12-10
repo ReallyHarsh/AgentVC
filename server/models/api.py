@@ -101,7 +101,11 @@ class PolicySyncRequest(_Req):
 
 class AdminNoticeRequest(_Req):
     message: str = Field(min_length=1, max_length=2000)
-    kind: Literal["info", "contract_change", "claim_overlap", "claim_taken_over", "approval"] = "info"
+    kind: Literal["info", "warning", "contract_change", "claim_overlap", "claim_taken_over", "approval"] = "info"
+
+
+class RevokeRequest(_Req):
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class DecisionRequest(_Req):

@@ -52,6 +52,37 @@ class AgentSessionP(_Payload):
     label: str | None = None
 
 
+class AgentRevokedP(_Payload):
+    agent_id: str
+    human: str
+    tool: str
+    label: str | None = None
+    by: str
+    reason: str | None = None
+    released_claims: list[str] = []
+
+
+class AgentRestoredP(_Payload):
+    agent_id: str
+    human: str
+    tool: str
+    label: str | None = None
+    by: str
+
+
+class HumanRevokedP(_Payload):
+    human: str
+    by: str
+    reason: str | None = None
+    agents: list[str] = []
+    released_claims: list[str] = []
+
+
+class HumanRestoredP(_Payload):
+    human: str
+    by: str
+
+
 class ClaimCreatedP(_Payload):
     claim: ClaimSnapshot
     warnings: list[dict[str, Any]] = []
@@ -189,6 +220,10 @@ class WebhookMergeP(_Payload):
 
 EVENT_PAYLOADS: dict[str, type[_Payload]] = {
     "agent.session": AgentSessionP,
+    "agent.revoked": AgentRevokedP,
+    "agent.restored": AgentRestoredP,
+    "human.revoked": HumanRevokedP,
+    "human.restored": HumanRestoredP,
     "claim.created": ClaimCreatedP,
     "claim.contested": ClaimContestedP,
     "claim.renewed": ClaimRenewedP,

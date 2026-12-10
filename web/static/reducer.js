@@ -3,10 +3,12 @@
 (function (global) {
   "use strict";
 
+  const PASSIVE_TYPES = ["agent.revoked", "agent.restored", "claim.abandoned", "claim.stale"];
+
   function initialState() {
     return {
       seq: 0, ts: null,
-      agents: {},        // agent_id -> {id, human, tool, label, lastSeen}
+      agents: {},        // agent_id -> {id, human, tool, label, lastSeen, revoked, humanRevoked}
       claims: {},        // claim_id -> snapshot + status
       contested: {},     // attempt_id -> attempt (+ forced flag)
       contracts: {},     // contract_id -> snapshot + blast
@@ -44,8 +46,8 @@
     }
   }
 
-  function setStatus(state, id, status) {
-    if (state.claims[id]) state.claims[id] = Object.assign({}, state.claims[id], { status });
+  function setStatus(state, id, status, extra) {
+    if (state.claims[id]) state.claims[id] = Object.assign({}, state.claims[id], { status }, extra || {});
   }
 
   function describe(state, e) {
@@ -53,6 +55,11 @@
     const actor = who(state, e.agent_id);
     switch (e.type) {
       case "agent.session": return `${p.human} (${p.tool}) connected`;
+      case "agent.revoked": return `${p.by} revoked ${p.human} (${p.tool})${p.label ? " " + p.label : ""}` +
+        (p.reason ? `: ${p.reason}` : "") + (p.released_claims && p.released_claims.length ? ` · freed ${p.released_claims.length} claim(s)` : "");
+      case "agent.restored": return `${p.by} restored ${p.human} (${p.tool})${p.label ? " " + p.label : ""}`;
+      case "human.revoked": return `${p.by} revoked all access for ${p.human}` + (p.reason ? `: ${p.reason}` : "");
+      case "human.restored": return `${p.by} restored access for ${p.human}`;
       case "claim.created": return `${actor} claimed ${paths(p.claim.paths)}: ${p.claim.intent}`;
       case "claim.renewed": return p.claim ? `${actor} extended claim to ${paths(p.claim.paths)}` : `${actor} renewed a lease`;
       case "claim.contested": return `${p.human} (${p.tool}) was refused ${paths(p.paths)}: held by ` +
@@ -86,12 +93,35 @@
     const p = e.payload || {};
     state.seq = e.seq;
     state.ts = e.ts;
-    if (e.agent_id && state.agents[e.agent_id]) state.agents[e.agent_id].lastSeen = e.ts;
+    // Events that happen TO an agent (revocation, admin release, lease expiry) are not activity by it.
+    if (e.agent_id && state.agents[e.agent_id] && PASSIVE_TYPES.indexOf(e.type) < 0) state.agents[e.agent_id].lastSeen = e.ts;
 
     switch (e.type) {
       case "agent.session":
         state.agents[p.agent_id] = Object.assign({}, state.agents[p.agent_id] || {},
           { id: p.agent_id, human: p.human, tool: p.tool, label: p.label, lastSeen: e.ts });
+        break;
+      case "agent.revoked":
+        state.agents[p.agent_id] = Object.assign({}, state.agents[p.agent_id] ||
+          { id: p.agent_id, human: p.human, tool: p.tool, label: p.label },
+          { revoked: { at: e.ts, by: p.by, reason: p.reason || null } });
+        break;
+      case "agent.restored":
+        if (state.agents[p.agent_id]) state.agents[p.agent_id] = Object.assign({}, state.agents[p.agent_id], { revoked: null });
+        break;
+      case "human.revoked":
+        (p.agents || []).forEach((id) => {
+          if (state.agents[id]) {
+            state.agents[id] = Object.assign({}, state.agents[id], { humanRevoked: { at: e.ts, by: p.by, reason: p.reason || null } });
+          }
+        });
+        break;
+      case "human.restored":
+        Object.keys(state.agents).forEach((id) => {
+          if (state.agents[id].human === p.human && state.agents[id].humanRevoked) {
+            state.agents[id] = Object.assign({}, state.agents[id], { humanRevoked: null });
+          }
+        });
         break;
       case "claim.created":
       case "claim.approval_requested":
@@ -107,8 +137,8 @@
         }
         break;
       case "claim.stale": setStatus(state, p.claim_id, "stale"); break;
-      case "claim.released": setStatus(state, p.claim_id, "done"); break;
-      case "claim.abandoned": setStatus(state, p.claim_id, "abandoned"); break;
+      case "claim.released": setStatus(state, p.claim_id, "done", { endedAt: e.ts, endReason: p.summary || null }); break;
+      case "claim.abandoned": setStatus(state, p.claim_id, "abandoned", { endedAt: e.ts, endReason: p.reason || null }); break;
       case "claim.contested": {
         const cid = p.claim_id || p.attempt_id;
         state.contested[cid] = Object.assign({}, p, { claim_id: cid, ts: e.ts, forced: false });
