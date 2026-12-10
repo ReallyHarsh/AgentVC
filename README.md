@@ -231,15 +231,20 @@ avcs webhook simulate --event push --branch feat/my-task  # Offline webhook simu
 
 ## Using the Dashboard
 
-Open `http://127.0.0.1:8000` and sign in with any human token (all frontend JS/CSS assets are vendored locally in `web/static/vendor/` so the dashboard works offline).
+Open `http://127.0.0.1:8000` and sign in with any human token (all frontend JS/CSS assets are vendored locally in `web/static/vendor/` so the dashboard works offline). The dashboard uses a sidebar for navigation. Every page has its own URL fragment (`#claims`, `#forecast`, ...), so pages can be bookmarked. The top bar shows the project, the repository and default branch, the online agents, the live/replay status, a dark/light theme toggle and a notification bell for collisions, blocks, approvals and forecast conflicts.
 
-- **Overview KPIs & Ticker:** Live active claims, connected agent sessions, contested/alert count, and sequence cursor.
-- **Claim Board:** Active, stale, and pending-approval claims with lease countdowns. Admins can **Approve** protected claims or **Release** claims.
-- **Conflict & Violation Feed:** Contested attempts, verify blocks, and drift detections. Admins can **Force** a contested attempt (abandoning displaced claims and notifying holders; disallowed on protected paths).
-- **Agents:** Connected tools, honesty scores (ledger accuracy), unread notice counts, and an admin **Send notice** action to message an agent's inbox directly.
-- **Repo Heatmap, Merge Forecast Matrix, & Blast Radius Graph:** Visual file ownership, live `git merge-tree` branch conflict predictions, and Cytoscape dependency impact graph.
-- **Admin Toolbar (`Sync Mirror`, `Policies`, `Presenter Mode`):** Trigger manual mirror sync (`POST /admin/sync`), edit project policies live (`PUT /projects/{id}/policies`), or open the **Live Demo Presenter Checklist** with auto-updating stage badges and copyable prompts.
-- **Replay Bar:** Scrub backward and forward through the event log to replay any moment of a session.
+- **Overview:** Six tiles computed from the ledger (agents, active claims, stale claims, pending approvals, current conflicts, events). Below them are an activity chart, the claim status breakdown, a "Needs attention" list, recent activity and the agent roster.
+- **Claims:** Claims grouped into awaiting approval, active and stale. You can filter by status or search by path, agent or branch. Each card shows the owner, branch, paths, claim mode and a lease progress bar. Admins can **Approve** protected claims; any claim can be **Released**. Both actions ask for confirmation first.
+- **Conflicts:** Collisions, verify blocks, undeclared edits and approvals. Each item is labelled open or resolved and has a "Replay to here" link. Admins can **Force** a contested attempt; you must type `force` to confirm. The server refuses Force on protected paths.
+- **Agents:** One card per tool session. It shows presence, claims, unread notices, the honesty meter, claimed paths and undeclared edits. Admins can use **Send notice**.
+- **Repository:** Path activity grouped by directory, with a heat scale, a collision marker and protected-path markers.
+- **Merge forecast:** A risk matrix of `git merge-tree` results between active branches (conflict / overlap / clean / not pushed), plus a ranked list of branch pairs.
+- **Blast radius:** Declared contracts with a before/after diff and impact counts. The Cytoscape impact graph supports hover highlighting, node details, zoom and fit.
+- **Inbox & decisions:** Agent notices (with an unread filter) and the shared decision log.
+- **Event history:** A searchable, filterable table of every ledger event. Click a row to see its JSON payload, or jump to that point in replay.
+- **Connect session:** Copy-ready CLI and MCP setup snippets, with quick claim/check/inbox actions.
+- **Admin:** **Sync Mirror** (`POST /admin/sync`), project policies (`PUT /projects/{id}/policies`) with a diff of pending changes, presenter mode, and the **Live Demo Presenter Checklist**. A policy change asks for confirmation, and loosening a protection is flagged as a dangerous change.
+- **Replay bar:** Step, play/pause or scrub through the event log. Ticks on the bar mark conflicts and blocks. Admin actions are disabled while replaying.
 
 ---
 

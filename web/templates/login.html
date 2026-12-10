@@ -1,33 +1,45 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AgentVCS: sign in</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <script>
+    try { document.documentElement.setAttribute("data-theme", localStorage.getItem("avcs_theme") === "light" ? "light" : "dark"); } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/static/style.css?v=7">
 </head>
 <body>
   <div class="login-shell">
     <form class="login" id="login">
-      <div class="brand" style="margin-bottom:10px;">
-        <div class="brand-icon">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
         </div>
-        <h1>AgentVCS</h1>
+        <div class="brand-text">
+          <span class="brand-name">AgentVCS</span>
+          <span class="brand-sub">Air-traffic control for AI coding agents</span>
+        </div>
       </div>
-      <p class="tag">Air-traffic control for AI coding agents.</p>
+      <h1>Sign in</h1>
       <label for="token">Personal token (from your admin)</label>
-      <input id="token" type="password" autocomplete="off" placeholder="avcs_..." required minlength="8">
-      <button class="primary" type="submit">Open dashboard</button>
-      <p id="error" class="msg" style="margin-top:10px;"></p>
+      <input id="token" type="password" autocomplete="off" placeholder="avcs_..." required minlength="8" autofocus>
+      <button class="btn primary" type="submit" id="submit">Open dashboard</button>
+      <p id="error" class="msg" role="alert"></p>
+      <p class="login-foot">Admins issue tokens with <code>avcs-admin rotate-token &lt;name&gt;</code>.</p>
     </form>
   </div>
   <script>
     document.getElementById("login").addEventListener("submit", async (ev) => {
       ev.preventDefault();
+      const button = document.getElementById("submit");
+      button.disabled = true;
+      button.textContent = "Signing in...";
       const resp = await fetch("/login", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: document.getElementById("token").value }) });
       if (resp.ok) { window.location = "/"; return; }
+      button.disabled = false;
+      button.textContent = "Open dashboard";
       document.getElementById("error").textContent = "Token rejected.";
     });
   </script>
