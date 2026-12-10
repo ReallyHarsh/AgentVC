@@ -35,8 +35,10 @@
     if (state.feed.length > 200) state.feed.length = 200;
   }
 
-  function upsertClaim(state, snap) {
-    state.claims[snap.id] = Object.assign({}, state.claims[snap.id] || {}, snap);
+  function upsertClaim(state, snap, ts) {
+    // leaseStart lets the dashboard draw how much of the lease is left.
+    const extra = ts ? { leaseStart: ts } : {};
+    state.claims[snap.id] = Object.assign({}, state.claims[snap.id] || {}, snap, extra);
     if (!state.agents[snap.agent_id]) {
       state.agents[snap.agent_id] = { id: snap.agent_id, human: snap.human, tool: snap.tool, label: snap.label };
     }
@@ -94,12 +96,15 @@
       case "claim.created":
       case "claim.approval_requested":
       case "claim.approved":
-        upsertClaim(state, p.claim);
+        upsertClaim(state, p.claim, e.ts);
         if (e.type === "claim.approval_requested") pushFeed(state, e, "info", describe(state, e), { claim_id: p.claim.id });
         break;
       case "claim.renewed":
-        if (p.claim) upsertClaim(state, p.claim);
-        else if (state.claims[p.claim_id]) state.claims[p.claim_id].lease_expires_at = p.lease_expires_at;
+        if (p.claim) upsertClaim(state, p.claim, e.ts);
+        else if (state.claims[p.claim_id]) {
+          state.claims[p.claim_id].lease_expires_at = p.lease_expires_at;
+          state.claims[p.claim_id].leaseStart = e.ts;
+        }
         break;
       case "claim.stale": setStatus(state, p.claim_id, "stale"); break;
       case "claim.released": setStatus(state, p.claim_id, "done"); break;
@@ -111,7 +116,7 @@
         break;
       }
       case "claim.forced":
-        upsertClaim(state, p.claim);
+        upsertClaim(state, p.claim, e.ts);
         if (state.contested[p.attempt_id]) state.contested[p.attempt_id].forced = true;
         state.feed.forEach((f) => {
           if (f.attempt_id === p.attempt_id || f.claim_id === p.attempt_id) f.forced = true;
