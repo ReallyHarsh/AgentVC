@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from server.analysis.worker import AnalysisRunner, AnalysisWorker
-from server.api import admin, agents, claims, contracts, dashboard, events, inbox, ledger, verify, webhooks
+from server.api import admin, agents, claims, context, contracts, dashboard, events, inbox, ledger, verify, webhooks
+from server.services.context_store import ContextStore
 from server.config import Settings
 from server.gitmirror import MIN_MERGE_TREE_VERSION, GitMirror, git_version
 from server.resources import resource_dir
@@ -65,6 +66,7 @@ def create_app(settings: Settings | None = None, ctx: ServiceContext | None = No
     )
     app.state.ctx = ctx
     app.state.mirror = mirror
+    app.state.context_store = ContextStore(settings.redis_url)
 
     @app.exception_handler(ServiceError)
     async def service_error(_: Request, exc: ServiceError):
@@ -85,7 +87,7 @@ def create_app(settings: Settings | None = None, ctx: ServiceContext | None = No
         from fastapi import Response
         return Response(status_code=204)
 
-    for module in (agents, claims, ledger, contracts, inbox, events, verify, webhooks, admin, dashboard):
+    for module in (agents, claims, ledger, contracts, inbox, events, verify, webhooks, admin, dashboard, context):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=str(resource_dir("web") / "static")), name="static")
     return app

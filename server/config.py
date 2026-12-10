@@ -19,6 +19,7 @@ class Settings:
     db_path: Path = field(default_factory=lambda: Path("data/avcs.db"))
     mirror_dir: Path = field(default_factory=lambda: Path("data/mirrors"))
     webhook_secret: str = ""
+    redis_url: str = ""
     # Seconds between timer-driven mirror refreshes; 0 disables the timer.
     mirror_refresh_seconds: int = 60
     # Minimum seconds between two forecast computations for the same branch pair.
@@ -35,6 +36,7 @@ class Settings:
             db_path=Path(os.environ.get("AVCS_DB_PATH", "data/avcs.db")),
             mirror_dir=Path(os.environ.get("AVCS_MIRROR_DIR", "data/mirrors")),
             webhook_secret=os.environ.get("AVCS_WEBHOOK_SECRET", ""),
+            redis_url=os.environ.get("AVCS_REDIS_URL", ""),
             mirror_refresh_seconds=int(os.environ.get("AVCS_MIRROR_REFRESH_SECONDS", "60")),
             forecast_throttle_seconds=float(os.environ.get("AVCS_FORECAST_THROTTLE_SECONDS", "3")),
             start_worker=_env_bool("AVCS_START_WORKER", True),

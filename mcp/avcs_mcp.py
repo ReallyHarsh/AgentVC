@@ -126,6 +126,16 @@ def get_brief(task: str, paths: list[str] | None = None) -> str:
     """Situational brief for a task: overlapping and nearby claims, contracts, notices, decisions."""
     return _call(_client().brief, task, _paths(paths) if paths else [])
 
+@server.tool()
+def publish_context(key: str, value: Any, ttl_seconds: int | None = None) -> dict:
+    """Publish shared context (API contracts, schema notes, decisions) to Redis and broadcast a live alert."""
+    return _call(_client().publish_context, key, value, ttl_seconds)
+
+
+@server.tool()
+def get_context(key: str) -> dict:
+    """Read the latest shared context value for a key from Redis before starting edits."""
+    return _call(_client().get_context, key)
 
 @server.prompt()
 def task_start(task: str, paths: str = "") -> str:

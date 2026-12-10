@@ -173,3 +173,11 @@ class AvcsClient:
         return self._request("POST", "/verify", agent=use_agent, json={
             "project": self.project, "branch": branch, "changed_files": changed_files, "ci": ci,
         })
+    def publish_context(self, key: str, value: Any, ttl_seconds: int | None = None) -> dict:
+        body: dict[str, Any] = {"key": key, "value": value, "project": self.project}
+        if ttl_seconds is not None:
+            body["ttl_seconds"] = ttl_seconds
+        return self._request("POST", "/context", agent=True, json=body)
+
+    def get_context(self, key: str) -> dict:
+        return self._request("GET", f"/context/{key}", agent=True, params={"project": self.project})
