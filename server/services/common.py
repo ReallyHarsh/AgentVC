@@ -67,6 +67,7 @@ class Caller:
     project_id: str | None = None
     tool: str | None = None
     label: str | None = None
+    paused: bool = False
 
 
 class ServiceError(Exception):

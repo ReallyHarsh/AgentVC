@@ -134,18 +134,31 @@ class AvcsClient:
 
     def claim(self, paths: list[str], intent: str, task: str = "", mode: str = "exclusive",
               branch: str | None = None, base_sha: str | None = None,
-              lease_seconds: int | None = None) -> dict:
-        body = {"paths": paths, "intent": intent, "task": task, "mode": mode, "branch": branch,
-                "base_sha": base_sha}
+              lease_seconds: int | None = None, context: dict[str, Any] | None = None) -> dict:
+        body: dict[str, Any] = {"paths": paths, "intent": intent, "task": task, "mode": mode,
+                                "branch": branch, "base_sha": base_sha}
         if lease_seconds:
             body["lease_seconds"] = lease_seconds
+        if context:
+            body["context"] = context
         return self._request("POST", "/claims", agent=True, json=body)
 
     def check(self, paths: list[str]) -> dict:
         return self._request("POST", "/claims/check", agent=True, json={"paths": paths})
 
-    def release(self, claim_id: str, summary: str) -> dict:
-        return self._request("POST", f"/claims/{claim_id}/release", agent=True, json={"summary": summary})
+    def release(self, claim_id: str, summary: str, context: dict[str, Any] | None = None) -> dict:
+        body: dict[str, Any] = {"summary": summary}
+        if context:
+            body["context"] = context
+        return self._request("POST", f"/claims/{claim_id}/release", agent=True, json=body)
+
+    def update_context(self, claim_id: str, working_summary: str = "", symbols: list[str] | None = None,
+                       assumptions: str = "", progress: str | None = None) -> dict:
+        body: dict[str, Any] = {"working_summary": working_summary, "symbols": symbols or [],
+                                "assumptions": assumptions}
+        if progress is not None:
+            body["progress"] = progress
+        return self._request("POST", f"/claims/{claim_id}/context", agent=True, json=body)
 
     def heartbeat(self, claim_id: str) -> dict:
         return self._request("POST", f"/claims/{claim_id}/heartbeat", agent=True)

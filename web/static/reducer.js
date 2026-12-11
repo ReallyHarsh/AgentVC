@@ -3,7 +3,7 @@
 (function (global) {
   "use strict";
 
-  const PASSIVE_TYPES = ["agent.revoked", "agent.restored", "claim.abandoned", "claim.stale"];
+  const PASSIVE_TYPES = ["agent.revoked", "agent.restored", "agent.paused", "agent.resumed", "claim.abandoned", "claim.stale"];
 
   function initialState() {
     return {
@@ -58,10 +58,16 @@
       case "agent.revoked": return `${p.by} revoked ${p.human} (${p.tool})${p.label ? " " + p.label : ""}` +
         (p.reason ? `: ${p.reason}` : "") + (p.released_claims && p.released_claims.length ? ` · freed ${p.released_claims.length} claim(s)` : "");
       case "agent.restored": return `${p.by} restored ${p.human} (${p.tool})${p.label ? " " + p.label : ""}`;
+      case "agent.paused": return `${p.by} PAUSED ${p.human} (${p.tool})${p.label ? " " + p.label : ""}${p.reason ? `: ${p.reason}` : ""}`;
+      case "agent.resumed": return `${p.by} resumed ${p.human} (${p.tool})${p.label ? " " + p.label : ""}`;
       case "human.revoked": return `${p.by} revoked all access for ${p.human}` + (p.reason ? `: ${p.reason}` : "");
       case "human.restored": return `${p.by} restored access for ${p.human}`;
       case "claim.created": return `${actor} claimed ${paths(p.claim.paths)}: ${p.claim.intent}`;
       case "claim.renewed": return p.claim ? `${actor} extended claim to ${paths(p.claim.paths)}` : `${actor} renewed a lease`;
+      case "claim.context_updated": {
+        const syms = p.context && p.context.symbols && p.context.symbols.length ? ` (${p.context.symbols.slice(0, 3).join(", ")})` : "";
+        return `${actor} updated working context on ${p.claim_id}${syms}`;
+      }
       case "claim.contested": return `${p.human} (${p.tool}) was refused ${paths(p.paths)}: held by ` +
         p.conflicts.map((c) => `${c.held_by.human} (${c.held_by.tool})`).filter((v, i, a) => a.indexOf(v) === i).join(", ");
       case "claim.stale": return `Claim ${p.claim_id} went stale (lease expired)`;
@@ -109,6 +115,14 @@
       case "agent.restored":
         if (state.agents[p.agent_id]) state.agents[p.agent_id] = Object.assign({}, state.agents[p.agent_id], { revoked: null });
         break;
+      case "agent.paused":
+        state.agents[p.agent_id] = Object.assign({}, state.agents[p.agent_id] ||
+          { id: p.agent_id, human: p.human, tool: p.tool, label: p.label },
+          { paused: { at: e.ts, by: p.by, reason: p.reason || null } });
+        break;
+      case "agent.resumed":
+        if (state.agents[p.agent_id]) state.agents[p.agent_id] = Object.assign({}, state.agents[p.agent_id], { paused: null });
+        break;
       case "human.revoked":
         (p.agents || []).forEach((id) => {
           if (state.agents[id]) {
@@ -134,6 +148,11 @@
         else if (state.claims[p.claim_id]) {
           state.claims[p.claim_id].lease_expires_at = p.lease_expires_at;
           state.claims[p.claim_id].leaseStart = e.ts;
+        }
+        break;
+      case "claim.context_updated":
+        if (state.claims[p.claim_id]) {
+          state.claims[p.claim_id] = Object.assign({}, state.claims[p.claim_id], { context: p.context });
         }
         break;
       case "claim.stale": setStatus(state, p.claim_id, "stale"); break;
@@ -167,7 +186,7 @@
         break;
       case "notice.created":
         (state.notices[p.to_agent] = state.notices[p.to_agent] || []).unshift(
-          { id: p.notice_id, kind: p.kind, summary: p.summary, ts: e.ts, read: false });
+          { id: p.notice_id, kind: p.kind, priority: p.kind === "directive" ? "high" : "normal", summary: p.summary, ts: e.ts, read: false });
         break;
       case "notice.read":
         Object.values(state.notices).forEach((list) => list.forEach((n) => {

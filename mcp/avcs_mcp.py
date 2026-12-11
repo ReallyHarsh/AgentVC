@@ -20,9 +20,13 @@ from cli.workspace import Workspace, WorkspaceError, expand_paths, load_workspac
 
 INSTRUCTIONS = (
     "AgentVCS coordinates agents editing the same repository. Call get_ledger at task start, "
-    "claim files before editing (stop if the result is 'contested'), call "
+    "claim files before editing with working_summary and symbols (if 'contested', read "
+    "holder_context to understand what the holder is changing and do NOT edit those paths), "
+    "call update_context as you edit or discover caller assumptions, call "
     "declare_interface_change before committing a changed signature/route/schema, check inbox "
-    "every few steps, and release with a summary when done."
+    "every few steps, and release with a summary when done. "
+    "CRITICAL: Every claim, check, and heartbeat response returns unread_notices and "
+    "priority_directives; if any priority_directives appear, obey them immediately on your next turn."
 )
 
 server = MCPServer(name="agentvcs", instructions=INSTRUCTIONS)
@@ -54,7 +58,12 @@ def _call(fn, *args, **kwargs):
         raise ToolError(f"{exc}. Tell your human; do not edit contested files meanwhile.") from exc
     except ApiError as exc:
         server_url = _state["ws"].server_url if "ws" in _state else ""
-        raise ToolError(format_api_error(exc, server_url)) from exc
+        msg = format_api_error(exc, server_url)
+        if isinstance(exc.detail, dict) and exc.detail.get("priority_directives"):
+            directives = "; ".join(d.get("summary", "") for d in exc.detail["priority_directives"] if d.get("summary"))
+            if directives:
+                msg = f"{msg} | PRIORITY DIRECTIVES: {directives}"
+        raise ToolError(msg) from exc
     except WorkspaceError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -73,17 +82,55 @@ def get_ledger(project: str | None = None) -> dict:
 
 
 @server.tool()
-def claim(paths: list[str], intent: str, task: str = "", mode: str = "exclusive") -> dict:
-    """Claim files or folders (`dir/`) before editing. mode: exclusive (editing) or shared (depending).
-    If status is 'contested', do NOT edit those paths: pick other work or ask your human."""
+def claim(
+    paths: list[str],
+    intent: str,
+    task: str = "",
+    mode: str = "exclusive",
+    working_summary: str = "",
+    symbols: list[str] | None = None,
+    assumptions: str = "",
+    progress: str | None = None,
+) -> dict:
+    """Claim files or folders (`dir/`) before editing, optionally attaching working context (`working_summary`,
+    `symbols`, `assumptions`, `progress`). If 'contested', inspect `holder_context` and do NOT edit those paths."""
     ws = _workspace()
-    return _call(_client().claim, _paths(paths), intent, task, mode, ws.branch(), ws.base_sha())
+    ctx_payload: dict[str, Any] = {}
+    if working_summary:
+        ctx_payload["working_summary"] = working_summary
+    if symbols:
+        ctx_payload["symbols"] = symbols
+    if assumptions:
+        ctx_payload["assumptions"] = assumptions
+    if progress:
+        ctx_payload["progress"] = progress
+    return _call(_client().claim, _paths(paths), intent, task, mode, ws.branch(), ws.base_sha(),
+                 None, ctx_payload or None)
+
+
+@server.tool()
+def update_context(
+    claim_id: str,
+    working_summary: str = "",
+    symbols: list[str] | None = None,
+    assumptions: str = "",
+    progress: str | None = None,
+) -> dict:
+    """Update the live working context on your active claim (symbols touched, assumptions for callers, stage).
+    progress: exploring | editing | testing | ready_to_release."""
+    return _call(_client().update_context, claim_id, working_summary, symbols, assumptions, progress)
 
 
 @server.tool()
 def check(paths: list[str]) -> dict:
-    """Cheap 'may I touch this?' without claiming. Returns allowed and who holds what."""
+    """Cheap 'may I touch this?' without claiming. Returns allowed, who holds what, and `priority_directives`."""
     return _call(_client().check, _paths(paths))
+
+
+@server.tool()
+def heartbeat(claim_id: str) -> dict:
+    """Renew an active claim's lease and fetch any unread `priority_directives` / `unread_notices`."""
+    return _call(_client().heartbeat, claim_id)
 
 
 @server.tool()

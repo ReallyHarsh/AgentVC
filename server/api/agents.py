@@ -27,8 +27,21 @@ def list_agents(project: str = Query(min_length=1, max_length=64), _: Caller = D
 @router.post("/agents/{agent_id}/notice", tags=["admin"])
 def send_agent_notice(agent_id: str, body: AdminNoticeRequest, caller: Caller = Depends(current_human),
                       ctx: ServiceContext = Depends(get_ctx)):
-    """Admin: send a notice directly to an agent's inbox."""
-    return agent_service.send_notice(ctx, caller, agent_id, body.message, kind=body.kind)
+    """Admin: send a notice or priority directive directly to an agent's inbox."""
+    return agent_service.send_notice(ctx, caller, agent_id, body.message, kind=body.kind, priority=body.priority)
+
+
+@router.post("/agents/{agent_id}/pause", tags=["admin"])
+def pause_agent(agent_id: str, body: RevokeRequest | None = None, caller: Caller = Depends(current_human),
+                ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: freeze an agent's lease and block new claims/pushes until resumed."""
+    return access_service.pause_agent(ctx, caller, agent_id, body.reason if body else None)
+
+
+@router.post("/agents/{agent_id}/resume", tags=["admin"])
+def resume_agent(agent_id: str, caller: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: resume a paused agent session."""
+    return access_service.resume_agent(ctx, caller, agent_id)
 
 
 @router.post("/agents/{agent_id}/revoke", tags=["admin"])

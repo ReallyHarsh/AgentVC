@@ -5,7 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from server.api.deps import current_agent, current_human, get_ctx, optional_agent
-from server.models.api import CheckRequest, CheckResult, ClaimRequest, ClaimResult, OkResponse, ReleaseRequest
+from server.models.api import (
+    CheckRequest, CheckResult, ClaimRequest, ClaimResult, ContextUpdateRequest, OkResponse, ReleaseRequest,
+)
 from server.services import claim_service, lease_service
 from server.services.claim_service import ClaimInput
 from server.services.common import Caller, ServiceContext
@@ -34,7 +36,17 @@ def heartbeat(claim_id: str, caller: Caller = Depends(optional_agent),
 @router.post("/claims/{claim_id}/release", response_model=OkResponse)
 def release(claim_id: str, body: ReleaseRequest | None = None, caller: Caller = Depends(optional_agent),
             ctx: ServiceContext = Depends(get_ctx)):
-    return claim_service.release(ctx, caller, claim_id, body.summary if body else "")
+    return claim_service.release(
+        ctx, caller, claim_id,
+        body.summary if body else "",
+        body.context.model_dump() if body and body.context else None,
+    )
+
+
+@router.post("/claims/{claim_id}/context", response_model=OkResponse)
+def update_context(claim_id: str, body: ContextUpdateRequest, caller: Caller = Depends(current_agent),
+                   ctx: ServiceContext = Depends(get_ctx)):
+    return claim_service.update_context(ctx, caller, claim_id, body.model_dump())
 
 
 @router.post("/claims/{claim_id}/force", response_model=OkResponse, tags=["admin"])

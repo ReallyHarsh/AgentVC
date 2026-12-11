@@ -25,6 +25,35 @@ class ClaimInput:
     branch: str | None = None
     base_sha: str | None = None
     lease_seconds: int | None = None
+    context: dict[str, Any] | None = None
+
+
+def _normalize_context(
+    raw: dict[str, Any] | None,
+    now: str,
+    base: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    if not raw and base is None:
+        return None
+    ctx_out: dict[str, Any] = dict(base or {})
+    if raw:
+        summary = (raw.get("working_summary") or "").strip()
+        if summary:
+            ctx_out["working_summary"] = summary[:4000]
+        if "symbols" in raw and raw["symbols"]:
+            cleaned = list(dict.fromkeys(s.strip() for s in raw["symbols"] if isinstance(s, str) and s.strip()))
+            if cleaned:
+                ctx_out["symbols"] = cleaned[:100]
+        assumptions = (raw.get("assumptions") or "").strip()
+        if assumptions:
+            ctx_out["assumptions"] = assumptions[:2000]
+        progress = raw.get("progress")
+        if progress:
+            ctx_out["progress"] = str(progress)
+    if not ctx_out:
+        return None
+    ctx_out["updated_at"] = now
+    return ctx_out
 
 
 @dataclass
@@ -87,6 +116,7 @@ def _analyze(uow: UnitOfWork, project_id: str, agent_id: str, paths: list[str], 
                         "task": other.task,
                         "branch": other.branch,
                         "lease_expires_at": other.lease_expires_at,
+                        "holder_context": other.context,
                     })
                 elif mode == "exclusive" and held.mode in ("shared", "inferred_shared"):
                     shared_warn.setdefault(p, set()).add(other.agent_id)
@@ -109,7 +139,19 @@ def _analyze(uow: UnitOfWork, project_id: str, agent_id: str, paths: list[str], 
 def _suggestion(conflicts: list[dict[str, Any]]) -> str:
     humans = sorted({c["held_by"]["human"] for c in conflicts if c["held_by"]["human"]})
     who = ", ".join(humans) or "the holder"
-    return f"Work on a non-overlapping task or ask {who} before editing."
+    ctx_hints: list[str] = []
+    for c in conflicts:
+        hc = c.get("holder_context") or {}
+        syms = hc.get("symbols") or []
+        if syms:
+            ctx_hints.append(f"touching {', '.join(syms[:4])}")
+        elif hc.get("working_summary"):
+            ctx_hints.append(hc["working_summary"][:120])
+    extra = f" (currently {ctx_hints[0]})" if ctx_hints else ""
+    return (
+        f"Work on a non-overlapping task, take a `shared` claim if you only depend on it, "
+        f"or coordinate with {who}{extra} before editing."
+    )
 
 
 def _merge_paths(existing: list[ClaimPath], paths: list[str], mode: str) -> list[ClaimPath]:
@@ -166,6 +208,15 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
         agent = uow.agents.get(caller.agent_id)
         if agent is None:
             raise NotFound("agent session not found")
+        if caller.paused or agent.paused_at:
+            unread = notice_service.unread_summary(uow, agent.id)
+            raise Forbidden(
+                f"agent session {agent.id} is paused by admin {agent.paused_by or 'operator'}"
+                f"{': ' + agent.paused_reason if agent.paused_reason else ''}; check inbox for directives",
+                paused=True,
+                unread_notices=unread,
+                priority_directives=notice_service.priority_directives(unread),
+            )
 
         live = uow.claims.list(project.id, statuses=("active", "stale"))
         analysis = _analyze(uow, project.id, agent.id, paths, req.mode, live)
@@ -185,6 +236,7 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
                 "tool": agent.tool, "paths": path_modes, "intent": req.intent, "task": req.task,
                 "branch": branch, "base_sha": req.base_sha, "conflicts": analysis.conflicts,
             }, agent_id=agent.id, claim_id=contested.id)
+            unread = notice_service.unread_summary(uow, agent.id)
             return {
                 "status": "contested",
                 "claim_id": contested.id,
@@ -192,7 +244,8 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
                 "conflicts": analysis.conflicts,
                 "warnings": analysis.warnings,
                 "suggestion": _suggestion(analysis.conflicts),
-                "unread_notices": notice_service.unread_summary(uow, agent.id),
+                "unread_notices": unread,
+                "priority_directives": notice_service.priority_directives(unread),
             }
 
         if analysis.protected:
@@ -200,6 +253,7 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
                 id=new_id("c"), project_id=project.id, agent_id=agent.id, branch=branch,
                 base_sha=req.base_sha, task=req.task, intent=req.intent, status="pending_approval",
                 lease_expires_at=add_seconds(now, lease), created_at=now, lease_seconds=lease,
+                context=_normalize_context(req.context, now),
                 paths=[ClaimPath(p, req.mode) for p in paths],
             )
             uow.claims.add(pending)
@@ -207,6 +261,7 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
                 "claim": event_service.claim_snapshot(pending, agent),
                 "protected_paths": analysis.protected,
             }, agent_id=agent.id, claim_id=pending.id)
+            unread = notice_service.unread_summary(uow, agent.id)
             return {
                 "status": "needs_approval",
                 "claim_id": pending.id,
@@ -214,12 +269,14 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
                 "warnings": analysis.warnings,
                 "protected_paths": analysis.protected,
                 "suggestion": "Protected paths need a human to approve this claim on the dashboard.",
-                "unread_notices": notice_service.unread_summary(uow, agent.id),
+                "unread_notices": unread,
+                "priority_directives": notice_service.priority_directives(unread),
             }
 
         req_with_branch = ClaimInput(
             paths=req.paths, intent=req.intent, task=req.task, mode=req.mode,
             branch=branch, base_sha=req.base_sha, lease_seconds=req.lease_seconds,
+            context=req.context,
         )
         result_claim = _grant(uow, now, project.id, agent, req_with_branch, paths, lease, analysis)
         status = "granted_with_warnings" if analysis.warnings else "granted"
@@ -231,8 +288,10 @@ def claim(ctx: ServiceContext, caller: Caller, req: ClaimInput) -> dict[str, Any
             "warnings": analysis.warnings,
             "lease_expires_at": result_claim.lease_expires_at,
             "paths": [{"path": p.path, "mode": p.mode} for p in result_claim.paths],
+            "context": result_claim.context,
             "suggestion": None,
             "unread_notices": unread,
+            "priority_directives": notice_service.priority_directives(unread),
         }
     if req.mode == "exclusive" and any(p.endswith(".py") or is_dir_prefix(p) for p in paths):
         ctx.analysis.enqueue("deps", project_id=project.id, claim_id=result_claim.id)
@@ -288,6 +347,8 @@ def _grant(uow: UnitOfWork, now: str, project_id: str, agent: Agent, req: ClaimI
             target.base_sha = req.base_sha
         target.lease_seconds = lease
         target.lease_expires_at = add_seconds(now, lease)
+        if req.context:
+            target.context = _normalize_context(req.context, now, base=target.context)
         uow.claims.update(target)
         uow.claims.set_paths(target.id, target.paths)
         event_service.emit(uow, now, project_id, "claim.renewed", {
@@ -300,7 +361,8 @@ def _grant(uow: UnitOfWork, now: str, project_id: str, agent: Agent, req: ClaimI
             id=new_id("c"), project_id=project_id, agent_id=agent.id, branch=req.branch,
             base_sha=req.base_sha, task=req.task, intent=req.intent, status="active",
             lease_expires_at=add_seconds(now, lease), created_at=now, lease_seconds=lease,
-            forced_by=forced_by, paths=[ClaimPath(p, req.mode) for p in paths],
+            forced_by=forced_by, context=_normalize_context(req.context, now),
+            paths=[ClaimPath(p, req.mode) for p in paths],
         )
         uow.claims.add(result)
         if forced_by is None:
@@ -337,18 +399,24 @@ def check(ctx: ServiceContext, caller: Caller, raw_paths: list[str]) -> dict[str
                     agent = uow.agents.get(c.agent_id)
                     held_by.append({"path": p, "held_path": held.path, "mode": held.mode,
                                     "claim_id": c.id, "intent": c.intent, **_holder(agent),
-                                    "lease_expires_at": c.lease_expires_at})
+                                    "lease_expires_at": c.lease_expires_at,
+                                    "holder_context": c.context})
                     if held.mode == "exclusive":
                         allowed = False
             if project_service.protected_matches(p, patterns):
                 protected.append(p)
                 if not own_cover:
                     allowed = False
+        unread = notice_service.unread_summary(uow, caller.agent_id)
+        if caller.paused:
+            allowed = False
         return {"allowed": allowed, "held_by": held_by, "protected": protected,
-                "unread_notices": notice_service.unread_summary(uow, caller.agent_id)}
+                "paused": caller.paused, "unread_notices": unread,
+                "priority_directives": notice_service.priority_directives(unread)}
 
 
-def release(ctx: ServiceContext, caller: Caller, claim_id: str, summary: str = "") -> dict[str, Any]:
+def release(ctx: ServiceContext, caller: Caller, claim_id: str, summary: str = "",
+            context: dict[str, Any] | None = None) -> dict[str, Any]:
     with ctx.storage.write() as uow:
         now = ctx.now()
         claim_row = uow.claims.get(claim_id)
@@ -359,9 +427,13 @@ def release(ctx: ServiceContext, caller: Caller, claim_id: str, summary: str = "
         if not is_owner and not caller.is_admin:
             raise Forbidden("only the claim owner or an admin can release this claim")
         if claim_row.status in ("done", "abandoned"):
+            unread = notice_service.unread_summary(uow, caller.agent_id)
             return {"ok": True, "status": claim_row.status, "already": True,
-                    "unread_notices": notice_service.unread_summary(uow, caller.agent_id)}
+                    "unread_notices": unread,
+                    "priority_directives": notice_service.priority_directives(unread)}
         claim_row.released_at = now
+        if context:
+            claim_row.context = _normalize_context(context, now, base=claim_row.context)
         if is_owner:
             claim_row.status = "done"
             claim_row.summary = summary or claim_row.summary
@@ -381,7 +453,74 @@ def release(ctx: ServiceContext, caller: Caller, claim_id: str, summary: str = "
                                   {"claim_id": claim_id})
         unread = notice_service.unread_summary(uow, caller.agent_id)
     ctx.analysis.enqueue("honesty", project_id=claim_row.project_id, claim_id=claim_id)
-    return {"ok": True, "status": claim_row.status, "unread_notices": unread}
+    return {"ok": True, "status": claim_row.status, "unread_notices": unread,
+            "priority_directives": notice_service.priority_directives(unread)}
+
+
+def update_context(
+    ctx: ServiceContext,
+    caller: Caller,
+    claim_id: str,
+    raw_context: dict[str, Any],
+) -> dict[str, Any]:
+    """Update working context on an active/pending claim and notify dependent agents."""
+    if not caller.agent_id or not caller.project_id:
+        raise Invalid("updating context requires an agent session")
+    if caller.paused:
+        raise Forbidden("agent session is paused by an admin; check inbox for directives")
+    with ctx.storage.write() as uow:
+        now = ctx.now()
+        claim_row = uow.claims.get(claim_id)
+        if claim_row is None:
+            raise NotFound(f"claim {claim_id} not found")
+        if claim_row.agent_id != caller.agent_id:
+            raise Forbidden("only the claim owner can update its working context")
+        if claim_row.status not in ("active", "pending_approval"):
+            raise Conflict(f"cannot update context on {claim_row.status} claim {claim_id}")
+        prev = claim_row.context or {}
+        merged = _normalize_context(raw_context, now, base=prev)
+        if merged is None:
+            raise Invalid("at least one context field (working_summary, symbols, assumptions, progress) is required")
+        claim_row.context = merged
+        uow.claims.update(claim_row)
+        paths = [p.path for p in claim_row.paths]
+        event_service.emit(uow, now, claim_row.project_id, "claim.context_updated", {
+            "claim_id": claim_id, "context": merged, "paths": paths,
+        }, agent_id=caller.agent_id, claim_id=claim_id)
+
+        # Notify dependent (shared / inferred_shared) holders if symbols or assumptions changed.
+        assumptions_changed = merged.get("assumptions") and merged.get("assumptions") != prev.get("assumptions")
+        symbols_changed = merged.get("symbols") and merged.get("symbols") != prev.get("symbols")
+        if assumptions_changed or symbols_changed:
+            agent = uow.agents.get(caller.agent_id)
+            who_str = f"{agent.human_name} ({agent.tool})" if agent else caller.human_name
+            others = uow.claims.list(claim_row.project_id, statuses=("active",))
+            notified: set[str] = set()
+            for other in others:
+                if other.agent_id == caller.agent_id or other.agent_id in notified:
+                    continue
+                hit = [op.path for op in other.paths for p in paths if overlaps(op.path, p)]
+                if not hit:
+                    continue
+                notified.add(other.agent_id)
+                note_parts = []
+                if merged.get("symbols"):
+                    note_parts.append(f"symbols: {', '.join(merged['symbols'][:6])}")
+                if merged.get("assumptions"):
+                    note_parts.append(f"note: {merged['assumptions']}")
+                notice_service.create(
+                    uow, now, claim_row.project_id, other.agent_id, "info",
+                    f"{who_str} updated context on {', '.join(sorted(set(hit)))} ({'; '.join(note_parts)}).",
+                    {"claim_id": claim_id, "paths": sorted(set(hit)), "context": merged},
+                )
+        unread = notice_service.unread_summary(uow, caller.agent_id)
+        return {
+            "ok": True,
+            "claim_id": claim_id,
+            "context": merged,
+            "unread_notices": unread,
+            "priority_directives": notice_service.priority_directives(unread),
+        }
 
 
 def approve(ctx: ServiceContext, caller: Caller, claim_id: str) -> dict[str, Any]:

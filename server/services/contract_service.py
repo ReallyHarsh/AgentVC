@@ -18,6 +18,8 @@ def declare(ctx: ServiceContext, caller: Caller, target: str, kind: str, before:
             new_symbol: str | None = None) -> dict[str, Any]:
     if not caller.agent_id or not caller.project_id:
         raise Invalid("declaring a contract requires an agent session")
+    if caller.paused:
+        raise Forbidden("agent session is paused by an admin; check inbox for directives")
     if kind not in KINDS:
         raise Invalid(f"kind must be one of {KINDS}")
     target = target.strip()
@@ -51,7 +53,8 @@ def declare(ctx: ServiceContext, caller: Caller, target: str, kind: str, before:
                            agent_id=caller.agent_id, claim_id=contract.claim_id)
         unread = notice_service.unread_summary(uow, caller.agent_id)
     ctx.analysis.enqueue("blast", project_id=contract.project_id, contract_id=contract.id)
-    return {**contract_dict(contract), "unread_notices": unread}
+    return {**contract_dict(contract), "unread_notices": unread,
+            "priority_directives": notice_service.priority_directives(unread)}
 
 
 def get(ctx: ServiceContext, contract_id: str) -> dict[str, Any]:

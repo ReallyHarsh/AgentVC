@@ -50,6 +50,9 @@ class Agent:
     revoked_by: str | None = None
     revoked_reason: str | None = None
     human_revoked_at: str | None = None
+    paused_at: str | None = None
+    paused_by: str | None = None
+    paused_reason: str | None = None
 
 
 @dataclass
@@ -75,6 +78,7 @@ class Claim:
     forced_by: str | None = None
     lease_seconds: int = 1800
     approved_by: str | None = None
+    context: dict[str, Any] | None = None
     paths: list[ClaimPath] = field(default_factory=list)
 
 
@@ -202,6 +206,10 @@ class AgentRepo(ABC):
     def set_revoked(self, agent_id: str, revoked_at: str | None, revoked_by: str | None,
                     reason: str | None) -> None:
         """Revoke (revoked_at set) or restore (all None) one agent session."""
+    @abstractmethod
+    def set_paused(self, agent_id: str, paused_at: str | None, paused_by: str | None,
+                   reason: str | None) -> None:
+        """Pause/freeze (paused_at set) or resume (all None) one agent session."""
     @abstractmethod
     def list_for_human(self, human_id: str) -> list[Agent]: ...
 

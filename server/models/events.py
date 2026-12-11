@@ -30,6 +30,7 @@ class ClaimSnapshot(_Payload):
     lease_expires_at: str
     forced_by: str | None = None
     approved_by: str | None = None
+    context: dict[str, Any] | None = None
 
 
 class ContractSnapshot(_Payload):
@@ -63,6 +64,23 @@ class AgentRevokedP(_Payload):
 
 
 class AgentRestoredP(_Payload):
+    agent_id: str
+    human: str
+    tool: str
+    label: str | None = None
+    by: str
+
+
+class AgentPausedP(_Payload):
+    agent_id: str
+    human: str
+    tool: str
+    label: str | None = None
+    by: str
+    reason: str | None = None
+
+
+class AgentResumedP(_Payload):
     agent_id: str
     human: str
     tool: str
@@ -110,6 +128,12 @@ class ClaimContestedP(_Payload):
 
 class ClaimIdP(_Payload):
     claim_id: str
+
+
+class ClaimContextUpdatedP(_Payload):
+    claim_id: str
+    context: dict[str, Any]
+    paths: list[str] = []
 
 
 class ClaimReleasedP(_Payload):
@@ -222,11 +246,14 @@ EVENT_PAYLOADS: dict[str, type[_Payload]] = {
     "agent.session": AgentSessionP,
     "agent.revoked": AgentRevokedP,
     "agent.restored": AgentRestoredP,
+    "agent.paused": AgentPausedP,
+    "agent.resumed": AgentResumedP,
     "human.revoked": HumanRevokedP,
     "human.restored": HumanRestoredP,
     "claim.created": ClaimCreatedP,
     "claim.contested": ClaimContestedP,
     "claim.renewed": ClaimRenewedP,
+    "claim.context_updated": ClaimContextUpdatedP,
     "claim.stale": ClaimIdP,
     "claim.released": ClaimReleasedP,
     "claim.abandoned": ClaimAbandonedP,

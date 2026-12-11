@@ -1,13 +1,14 @@
 <!-- avcs:begin (managed by `avcs init`; edit outside these markers) -->
 ## AgentVCS protocol (mandatory)
 1. At the start of every task, call `get_ledger` (or run `avcs status`).
-2. Before editing any file, `claim` it with your intent. If the result is `contested`,
-   do NOT edit those paths. Work on something else or ask your human.
-3. If you change a function signature, API route or schema that others may use,
+2. Before editing any file, `claim` it with your intent, `working_summary`, and `symbols`. If the result is
+   `contested`, inspect `holder_context` to understand what the holder is changing and do NOT edit those paths.
+3. Call `update_context` mid-task whenever you modify new symbols or change caller assumptions.
+4. If you change a function signature, API route or schema that others may use,
    call `declare_interface_change` BEFORE you commit it.
-4. Call `inbox` every few steps and after pulling. Act on any notices.
-5. Push your branch regularly. When finished, `release` with a short summary of what changed.
+5. Call `inbox` every few steps and after pulling. Act on any notices or `priority_directives`.
+6. Push your branch regularly. When finished, `release` with a short summary of what changed.
 
-CLI equivalents: `avcs status`, `avcs claim <paths> -i "<intent>"`, `avcs check <paths>`,
+CLI equivalents: `avcs status`, `avcs claim <paths> -i "<intent>" -m "<summary>" --symbols s1,s2`, `avcs context <claim_id> -m "..."`, `avcs check <paths>`,
 `avcs declare <symbol> --kind signature --before ... --after ...`, `avcs inbox`, `avcs release <claim_id> -s "<summary>"`.
 <!-- avcs:end -->

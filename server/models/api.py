@@ -29,6 +29,13 @@ class SessionResponse(BaseModel):
     label: str | None
 
 
+class ClaimContextPayload(_Req):
+    working_summary: str = Field(default="", max_length=4000)
+    symbols: list[str] = Field(default_factory=list, max_length=100)
+    assumptions: str = Field(default="", max_length=2000)
+    progress: Literal["exploring", "editing", "testing", "ready_to_release"] | None = None
+
+
 class ClaimRequest(_Req):
     paths: list[str] = Field(min_length=1, max_length=500)
     intent: str = Field(min_length=1, max_length=2000)
@@ -37,6 +44,7 @@ class ClaimRequest(_Req):
     branch: str | None = Branch
     base_sha: str | None = Sha
     lease_seconds: int | None = Field(default=None, ge=30, le=7 * 24 * 3600)
+    context: ClaimContextPayload | None = None
 
 
 class ClaimResult(BaseModel):
@@ -49,7 +57,9 @@ class ClaimResult(BaseModel):
     lease_expires_at: str | None = None
     paths: list[dict[str, str]] | None = None
     protected_paths: list[str] | None = None
+    context: dict[str, Any] | None = None
     unread_notices: list[dict[str, Any]] = []
+    priority_directives: list[dict[str, Any]] = []
 
 
 class CheckRequest(_Req):
@@ -60,11 +70,18 @@ class CheckResult(BaseModel):
     allowed: bool
     held_by: list[dict[str, Any]]
     protected: list[str]
+    paused: bool = False
     unread_notices: list[dict[str, Any]] = []
+    priority_directives: list[dict[str, Any]] = []
 
 
 class ReleaseRequest(_Req):
     summary: str = Field(default="", max_length=4000)
+    context: ClaimContextPayload | None = None
+
+
+class ContextUpdateRequest(ClaimContextPayload):
+    pass
 
 
 class ContractRequest(_Req):
@@ -101,7 +118,8 @@ class PolicySyncRequest(_Req):
 
 class AdminNoticeRequest(_Req):
     message: str = Field(min_length=1, max_length=2000)
-    kind: Literal["info", "warning", "contract_change", "claim_overlap", "claim_taken_over", "approval"] = "info"
+    kind: Literal["info", "warning", "directive", "contract_change", "claim_overlap", "claim_taken_over", "approval"] = "info"
+    priority: Literal["normal", "high"] | None = None
 
 
 class RevokeRequest(_Req):
@@ -132,6 +150,7 @@ class VerifyResult(BaseModel):
     warnings: list[dict[str, Any]]
     checked: int
     unread_notices: list[dict[str, Any]] = []
+    priority_directives: list[dict[str, Any]] = []
 
 
 class OkResponse(BaseModel):

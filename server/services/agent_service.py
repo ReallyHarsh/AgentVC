@@ -55,9 +55,11 @@ def resolve_agent(ctx: ServiceContext, caller: Caller, agent_id: str) -> Caller:
             raise Forbidden("agent session belongs to another human")
         if agent.revoked_at:
             raise Forbidden(f"agent session {agent.id} has been revoked by an admin")
-        lease_service.touch_agent(uow, agent.id, agent.project_id, ctx.now())
+        if not agent.paused_at:
+            lease_service.touch_agent(uow, agent.id, agent.project_id, ctx.now())
     return Caller(human_id=caller.human_id, human_name=caller.human_name, is_admin=caller.is_admin,
-                  agent_id=agent.id, project_id=agent.project_id, tool=agent.tool, label=agent.label)
+                  agent_id=agent.id, project_id=agent.project_id, tool=agent.tool, label=agent.label,
+                  paused=bool(agent.paused_at))
 
 
 def agent_score(uow: UnitOfWork, agent_id: str) -> float | None:
@@ -89,20 +91,22 @@ def list_agents(ctx: ServiceContext, project_id: str) -> list[dict[str, Any]]:
 
 
 def send_notice(ctx: ServiceContext, caller: Caller, agent_id: str, message: str,
-                kind: str = "info") -> dict[str, Any]:
-    """Admin: send a direct notice to an agent's inbox from the dashboard."""
+                kind: str = "info", priority: str | None = None) -> dict[str, Any]:
+    """Admin: send a direct notice or high-priority steering directive to an agent's inbox."""
     if not caller.is_admin:
         raise Forbidden("sending agent notices requires an admin")
     clean = message.strip()
     if not clean:
         raise Invalid("message is required")
+    prio = "high" if (kind == "directive" or priority == "high") else "normal"
+    prefix = f"[PRIORITY DIRECTIVE from admin {caller.human_name}]" if prio == "high" else f"[admin {caller.human_name}]"
     with ctx.storage.write() as uow:
         agent = uow.agents.get(agent_id)
         if agent is None:
             raise NotFound(f"agent {agent_id} not found")
         notice = notice_service.create(
             uow, ctx.now(), agent.project_id, agent.id, kind,
-            f"[admin {caller.human_name}] {clean}",
-            {"from_admin": caller.human_name, "message": clean},
+            f"{prefix} {clean}",
+            {"from_admin": caller.human_name, "message": clean, "priority": prio},
         )
         return notice_service.notice_dict(notice)

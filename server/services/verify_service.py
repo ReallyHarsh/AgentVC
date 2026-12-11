@@ -55,6 +55,23 @@ def verify(ctx: ServiceContext, caller: Caller, project_id: str, branch: str | N
 
         violations: list[dict[str, Any]] = []
         warnings: list[dict[str, Any]] = []
+        paused_agent = agent(caller.agent_id) if caller.agent_id else None
+        if paused_agent is not None and not paused_agent.paused_at:
+            paused_agent = None
+        if paused_agent is None:
+            for c in own:
+                cand = agent(c.agent_id)
+                if cand is not None and cand.paused_at:
+                    paused_agent = cand
+                    break
+        if paused_agent is not None:
+            who_paused = paused_agent.paused_by or "admin"
+            why_paused = f": {paused_agent.paused_reason}" if paused_agent.paused_reason else ""
+            violations.append({
+                "file": "*",
+                "kind": "agent_paused",
+                "message": f"Agent session {paused_agent.id} is paused by {who_paused}{why_paused}; git push blocked.",
+            })
         for f in files:
             active_cover = [
                 c for c in own
@@ -97,4 +114,5 @@ def verify(ctx: ServiceContext, caller: Caller, project_id: str, branch: str | N
         claimants = [{"claim_id": c.id, "status": c.status, **_who(agent(c.agent_id))} for c in own]
         unread = notice_service.unread_summary(uow, caller.agent_id)
         return {"ok": ok, "branch": branch, "claimants": claimants, "violations": violations,
-                "warnings": warnings, "checked": len(files), "unread_notices": unread}
+                "warnings": warnings, "checked": len(files), "unread_notices": unread,
+                "priority_directives": notice_service.priority_directives(unread)}

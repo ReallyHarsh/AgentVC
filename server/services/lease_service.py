@@ -56,9 +56,14 @@ def heartbeat(ctx: ServiceContext, caller: Caller, claim_id: str) -> dict:
         claim = uow.claims.get(claim_id)
         assert claim is not None
         unread = notice_service.unread_summary(uow, caller.agent_id)
+        directives = notice_service.priority_directives(unread)
+        if agent.paused_at:
+            return {"ok": False, "status": "paused", "paused": True,
+                    "lease_expires_at": claim.lease_expires_at,
+                    "unread_notices": unread, "priority_directives": directives}
         if claim.status != "active":
             return {"ok": False, "status": claim.status, "lease_expires_at": claim.lease_expires_at,
-                    "unread_notices": unread}
+                    "unread_notices": unread, "priority_directives": directives}
         _renew(uow, claim, now, force_event=True)
         return {"ok": True, "status": claim.status, "lease_expires_at": claim.lease_expires_at,
-                "unread_notices": unread}
+                "unread_notices": unread, "priority_directives": directives}

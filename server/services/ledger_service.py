@@ -34,6 +34,7 @@ def _claim_dict(uow: UnitOfWork, claim: Claim, agents_cache: dict) -> dict[str, 
         "created_at": claim.created_at,
         "forced_by": claim.forced_by,
         "approved_by": claim.approved_by,
+        "context": claim.context,
     }
 
 
@@ -53,6 +54,7 @@ def get_ledger(ctx: ServiceContext, project_id: str, events_limit: int = 50,
         decisions = [{"id": d.id, "text": d.text, "agent_id": d.agent_id, "human_id": d.human_id,
                       "created_at": d.created_at} for d in uow.decisions.recent(project_id, 20)]
         events = [event_service.event_dict(e) for e in uow.events.recent(project_id, events_limit)]
+        unread = notice_service.unread_summary(uow, caller.agent_id if caller else None)
         return {
             "project": project.id,
             "default_branch": project.default_branch,
@@ -62,7 +64,8 @@ def get_ledger(ctx: ServiceContext, project_id: str, events_limit: int = 50,
             "contracts": contracts,
             "decisions": decisions,
             "recent_events": events,
-            "unread_notices": notice_service.unread_summary(uow, caller.agent_id if caller else None),
+            "unread_notices": unread,
+            "priority_directives": notice_service.priority_directives(unread),
         }
 
 
@@ -117,6 +120,20 @@ def get_brief(ctx: ServiceContext, caller: Caller, project_id: str, task: str,
             d = _claim_dict(uow, c, cache)
             return f"{d['human']} ({d['tool']}) on {d['branch'] or 'no branch'}"
 
+        def _fmt_ctx(ctx_data: dict[str, Any] | None) -> list[str]:
+            if not ctx_data:
+                return []
+            out: list[str] = []
+            if ctx_data.get("progress"):
+                out.append(f"stage: {ctx_data['progress']}")
+            if ctx_data.get("symbols"):
+                out.append(f"symbols: {', '.join(ctx_data['symbols'])}")
+            if ctx_data.get("working_summary"):
+                out.append(f"working on: {ctx_data['working_summary']}")
+            if ctx_data.get("assumptions"):
+                out.append(f"assumptions: {ctx_data['assumptions']}")
+            return out
+
         lines = [f"# AgentVCS brief: {project_id}"]
         if task:
             lines.append(f"Task: {task}")
@@ -128,10 +145,27 @@ def get_brief(ctx: ServiceContext, caller: Caller, project_id: str, task: str,
             modes = {p.path: p.mode for p in c.paths}
             lines.append(f"- {', '.join(sorted(set(hit)))} [{'/'.join(sorted({modes[h] for h in hit}))}] "
                          f"held by {who(c)}: {c.intent} (claim {c.id}, {c.status})")
+            for detail in _fmt_ctx(c.context):
+                lines.append(f"  - {detail}")
         if nearby:
             lines.append("## Nearby work (same directories)")
             for c, near in nearby:
                 lines.append(f"- {', '.join(sorted(set(near)))} by {who(c)}: {c.intent}")
+                for detail in _fmt_ctx(c.context):
+                    lines.append(f"  - {detail}")
+        recent_done = []
+        for dc in uow.claims.list(project_id, statuses=("done",))[:15]:
+            if not paths or any(overlaps(p.path, q) for p in dc.paths for q in paths):
+                if dc.summary or dc.context:
+                    recent_done.append(dc)
+            if len(recent_done) >= 3:
+                break
+        if recent_done:
+            lines.append("## Recently released context")
+            for dc in recent_done:
+                lines.append(f"- {', '.join(p.path for p in dc.paths)} by {who(dc)}: {dc.summary or dc.intent}")
+                for detail in _fmt_ctx(dc.context):
+                    lines.append(f"  - {detail}")
         if protected_hits:
             lines.append("## Protected paths (need human approval)")
             lines += [f"- {p}" for p in protected_hits]

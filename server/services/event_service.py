@@ -29,6 +29,7 @@ def claim_snapshot(claim: Claim, agent: Agent) -> dict[str, Any]:
         "lease_expires_at": claim.lease_expires_at,
         "forced_by": claim.forced_by,
         "approved_by": claim.approved_by,
+        "context": claim.context,
     }
 
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.services import event_service
+from server.services import event_service, notice_service
 from server.services.common import Caller, Forbidden, Invalid, NotFound, ServiceContext
 from server.storage.interfaces import Agent, Human, UnitOfWork
 
@@ -53,6 +53,10 @@ def agent_status(agent: Agent) -> dict[str, Any]:
         "revoked_by": agent.revoked_by,
         "revoked_reason": agent.revoked_reason,
         "human_revoked": bool(agent.human_revoked_at),
+        "paused": bool(agent.paused_at),
+        "paused_at": agent.paused_at,
+        "paused_by": agent.paused_by,
+        "paused_reason": agent.paused_reason,
     }
 
 
@@ -106,6 +110,58 @@ def restore_agent(ctx: ServiceContext, caller: Caller, agent_id: str) -> dict[st
         now = ctx.now()
         uow.agents.set_revoked(agent.id, None, None, None)
         event_service.emit(uow, now, agent.project_id, "agent.restored", {
+            "agent_id": agent.id, "human": agent.human_name, "tool": agent.tool, "label": agent.label,
+            "by": caller.human_name,
+        }, agent_id=agent.id)
+        agent = uow.agents.get(agent.id)
+        return {"ok": True, "agent_id": agent_id, **agent_status(agent)}
+
+
+def pause_agent(ctx: ServiceContext, caller: Caller, agent_id: str, reason: str | None = None) -> dict[str, Any]:
+    """Admin: freeze an agent's lease and block new claims/pushes until resumed."""
+    _require_admin(caller)
+    reason = _reason(reason)
+    with ctx.storage.write() as uow:
+        agent = uow.agents.get(agent_id)
+        if agent is None:
+            raise NotFound(f"agent {agent_id} not found")
+        if agent.revoked_at or agent.human_revoked_at:
+            raise Invalid(f"agent {agent_id} is revoked")
+        if agent.paused_at:
+            raise Invalid(f"agent {agent_id} is already paused")
+        now = ctx.now()
+        uow.agents.set_paused(agent.id, now, caller.human_name, reason)
+        why = f": {reason}" if reason else ""
+        notice_service.create(
+            uow, now, agent.project_id, agent.id, "directive",
+            f"[PRIORITY DIRECTIVE from admin {caller.human_name}] Session paused{why}. Stop editing and check with admin.",
+            {"from_admin": caller.human_name, "message": f"Session paused{why}.", "priority": "high", "paused": True},
+        )
+        event_service.emit(uow, now, agent.project_id, "agent.paused", {
+            "agent_id": agent.id, "human": agent.human_name, "tool": agent.tool, "label": agent.label,
+            "by": caller.human_name, "reason": reason,
+        }, agent_id=agent.id)
+        agent = uow.agents.get(agent.id)
+        return {"ok": True, "agent_id": agent_id, **agent_status(agent)}
+
+
+def resume_agent(ctx: ServiceContext, caller: Caller, agent_id: str) -> dict[str, Any]:
+    """Admin: unfreeze a paused agent session."""
+    _require_admin(caller)
+    with ctx.storage.write() as uow:
+        agent = uow.agents.get(agent_id)
+        if agent is None:
+            raise NotFound(f"agent {agent_id} not found")
+        if not agent.paused_at:
+            raise Invalid(f"agent {agent_id} is not paused")
+        now = ctx.now()
+        uow.agents.set_paused(agent.id, None, None, None)
+        notice_service.create(
+            uow, now, agent.project_id, agent.id, "info",
+            f"[admin {caller.human_name}] Session resumed; you may continue.",
+            {"from_admin": caller.human_name, "message": "Session resumed; you may continue.", "priority": "normal"},
+        )
+        event_service.emit(uow, now, agent.project_id, "agent.resumed", {
             "agent_id": agent.id, "human": agent.human_name, "tool": agent.tool, "label": agent.label,
             "by": caller.human_name,
         }, agent_id=agent.id)

@@ -9,7 +9,7 @@ const ONLINE_MS = 5 * 60 * 1000;
 const IDLE_MS = 60 * 60 * 1000;
 const ACTIVITY_BUCKETS = 36;
 
-const STREAM_TYPES = ["agent.session", "agent.revoked", "agent.restored", "human.revoked", "human.restored", "claim.created", "claim.contested", "claim.renewed", "claim.stale",
+const STREAM_TYPES = ["agent.session", "agent.revoked", "agent.restored", "agent.paused", "agent.resumed", "human.revoked", "human.restored", "claim.created", "claim.contested", "claim.renewed", "claim.context_updated", "claim.stale",
   "claim.released", "claim.abandoned", "claim.forced", "claim.approval_requested", "claim.approved",
   "contract.declared", "contract.affected", "contract.committed", "contract.merged", "notice.created",
   "notice.read", "verify.passed", "verify.failed", "drift.detected", "forecast.updated",
@@ -136,6 +136,8 @@ function eventMeta(e) {
   if (t === "agent.session") return { cat: "session", label: "session", icon: "plug", tone: "neutral" };
   if (t === "agent.revoked" || t === "human.revoked") return { cat: "access", label: "revoked", icon: "userX", tone: "critical" };
   if (t === "agent.restored" || t === "human.restored") return { cat: "access", label: "restored", icon: "userCheck", tone: "good" };
+  if (t === "agent.paused") return { cat: "access", label: "paused", icon: "pause", tone: "warning" };
+  if (t === "agent.resumed") return { cat: "access", label: "resumed", icon: "play", tone: "good" };
   if (t === "claim.contested") return { cat: "conflict", label: "contested", icon: "ban", tone: "warning" };
   if (t === "claim.forced") return { cat: "conflict", label: "forced", icon: "zap", tone: "critical" };
   if (t === "verify.failed") return { cat: "verify", label: "verify failed", icon: "xCircle", tone: "critical" };
@@ -160,7 +162,7 @@ function eventMeta(e) {
 }
 
 const ATTENTION_TYPES = ["claim.contested", "claim.forced", "verify.failed", "drift.detected"];
-const NOTIFY_TYPES = ["claim.contested", "claim.forced", "verify.failed", "drift.detected", "agent.revoked", "human.revoked",
+const NOTIFY_TYPES = ["claim.contested", "claim.forced", "verify.failed", "drift.detected", "agent.revoked", "agent.paused", "human.revoked",
   "claim.approval_requested", "contract.affected", "notice.created", "forecast.updated"];
 
 const FORECAST_META = {
@@ -177,7 +179,7 @@ const FORECAST_RANK = { conflict: 0, same_file_clean: 1, unknown: 2, none: 3, cl
 
 const NOTICE_KIND_LABEL = {
   contract_change: "interface change", claim_overlap: "overlap", claim_taken_over: "taken over",
-  approval: "approval", info: "info", warning: "admin warning",
+  approval: "approval", info: "info", warning: "admin warning", directive: "priority directive",
 };
 
 // Agent warnings: severity is fixed per rule, never inferred from color alone.
@@ -280,6 +282,9 @@ function dashboard(project, isAdmin) {
     _graph: null,
     _lastReason: "",
     _graphKey: null,
+    _ripplePending: false,
+    _rippleTimers: [],
+    _conflictPulseTimer: null,
 
     // ---- UI state ----
     views: VIEWS,
@@ -320,6 +325,15 @@ function dashboard(project, isAdmin) {
     creatingProject: false,
     quickClaimOpen: false,
     noticeKinds: {},
+    steerAgentId: null,
+    steerText: "",
+    steerKind: "directive",
+    steerBusy: false,
+    steerPresets: [
+      "Use JWT instead of session cookies",
+      "Stop editing and check inbox before continuing",
+      "Pause current edits and release your claim",
+    ],
     revokedNotice: false,
     hoverBucket: null,
     playing: false,
@@ -385,6 +399,28 @@ function dashboard(project, isAdmin) {
         }
         if (["drift.detected", "claim.released", "claim.created", "agent.session"].includes(e.type)) this.refreshStats();
         if (e.type.startsWith("human.") || e.type.startsWith("agent.re")) { this.refreshStats(); this.loadHumans(); }
+        if (this.live && (e.type === "contract.declared" || e.type === "contract.affected")) {
+          const p = e.payload || {};
+          const cid = p.contract_id || (p.contract && p.contract.id);
+          if (cid) this.selectedContract = cid;
+          if (e.type === "contract.affected") {
+            const nFiles = (p.files || []).length;
+            const nAgents = (p.agents || []).length;
+            this.toast(`Blast-radius ripple: ${p.target} -> ${nFiles} file(s), ${nAgents} agent(s)`, nAgents ? "warning" : "good");
+          } else {
+            const target = (p.contract && p.contract.target) || "interface";
+            this.toast(`Interface change declared: ${target} (computing ripple...)`, "info");
+          }
+          if (this.view === "blast") {
+            this._graphKey = null;
+            this.$nextTick(() => {
+              this.drawGraph(true);
+              setTimeout(() => this.playBlastRipple(), 80);
+            });
+          } else {
+            this._ripplePending = true;
+          }
+        }
       };
       STREAM_TYPES.forEach((t) => source.addEventListener(t, handle));
       source.addEventListener("access.revoked", () => {
@@ -483,6 +519,7 @@ function dashboard(project, isAdmin) {
     dismissToast(id) { this.toasts = this.toasts.filter((x) => x.id !== id); },
     onEscape() {
       if (this.modal) this.closeModal(false);
+      else if (this.steerAgentId) this.closeSteer();
       else if (this.notifOpen) this.notifOpen = false;
       else if (this.navOpen) this.navOpen = false;
     },
@@ -688,14 +725,18 @@ function dashboard(project, isAdmin) {
     },
     accessOf(a) {
       if (a.revoked) {
-        return { revoked: true, scope: "session", label: "Session revoked", by: a.revoked.by, at: a.revoked.at,
+        return { revoked: true, paused: false, scope: "session", label: "Session revoked", by: a.revoked.by, at: a.revoked.at,
           reason: a.revoked.reason, tone: "critical" };
       }
       if (a.humanRevoked) {
-        return { revoked: true, scope: "human", label: "Owner revoked", by: a.humanRevoked.by, at: a.humanRevoked.at,
+        return { revoked: true, paused: false, scope: "human", label: "Owner revoked", by: a.humanRevoked.by, at: a.humanRevoked.at,
           reason: a.humanRevoked.reason, tone: "critical" };
       }
-      return { revoked: false, scope: null, label: "Active", tone: "good" };
+      if (a.paused) {
+        return { revoked: false, paused: true, scope: "session", label: "Paused", by: a.paused.by, at: a.paused.at,
+          reason: a.paused.reason, tone: "warning" };
+      }
+      return { revoked: false, paused: false, scope: null, label: "Active", tone: "good" };
     },
     get onlineAgents() { return this.agentList.filter((a) => a.presence === "online"); },
     presenceLabel(p) { return { online: "Active", idle: "Idle", offline: "Offline" }[p]; },
@@ -758,6 +799,7 @@ function dashboard(project, isAdmin) {
             case "verify.failed":
             case "verify.passed": {
               const rules = {
+                agent_paused: ["critical", "Session paused by admin (push blocked)"],
                 held_by_other: ["critical", "Edited a path held by another agent"],
                 protected_unapproved: ["critical", "Edited a protected path without approval"],
                 undeclared_edit: e.type === "verify.failed" ? ["high", "Edited without a claim (push blocked)"] : ["medium", "Edited without a claim"],
@@ -794,7 +836,18 @@ function dashboard(project, isAdmin) {
             case "notice.created":
               if (p.kind === "warning") {
                 add(e, 0, p.to_agent, "medium", "Warning from an admin", p.summary);
+              } else if (p.kind === "directive") {
+                add(e, 0, p.to_agent, "high", "Priority directive from admin", p.summary);
               }
+              break;
+            case "agent.paused":
+              add(e, 0, p.agent_id, "high", "Session paused",
+                `${p.by} paused this session${p.reason ? `: ${p.reason}` : ""}.`, { by: p.by });
+              break;
+            case "agent.resumed":
+              out.forEach((w) => {
+                if (w.type === "agent.paused" && w.agentId === p.agent_id && !w.restored) w.restored = { by: p.by, ts: e.ts };
+              });
               break;
             case "agent.revoked":
               add(e, 0, p.agent_id, "critical", "Access revoked",
@@ -945,7 +998,7 @@ function dashboard(project, isAdmin) {
       });
       if (ok) await this._accessCall(`/admin/humans/${encodeURIComponent(h.name)}/restore`, `Restore ${h.name}`);
     },
-inviteSnippet(invite) {
+    inviteSnippet(invite) {
       if (!invite) return "";
       const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8000";
       return [
@@ -1022,6 +1075,52 @@ inviteSnippet(invite) {
       }
       if (this.session) await this.quickClaim();
     },
+    get steerAgent() {
+      if (!this.steerAgentId) return null;
+      return this.agentList.find((a) => a.id === this.steerAgentId) || null;
+    },
+    openSteer(agentOrId) {
+      const id = typeof agentOrId === "string" ? agentOrId : (agentOrId && agentOrId.id);
+      if (!id) return;
+      this.steerAgentId = id;
+      this.steerKind = "directive";
+      this.steerText = "";
+    },
+    closeSteer() {
+      this.steerAgentId = null;
+      this.steerText = "";
+    },
+    async sendDirective() {
+      const a = this.steerAgent;
+      const text = (this.steerText || "").trim();
+      if (!a || !text) return;
+      this.steerBusy = true;
+      try {
+        const kind = this.steerKind || "directive";
+        const priority = kind === "directive" ? "high" : "normal";
+        await api(`/agents/${encodeURIComponent(a.id)}/notice`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify({ message: text, kind, priority }),
+        });
+        this.steerText = "";
+        this.toast(kind === "directive"
+          ? `Priority directive queued for ${a.human} (${a.tool})`
+          : `Sent ${kind} to ${a.human} (${a.tool})`, "good");
+      } catch (err) {
+        this.toast(`Steer failed: ${err.message}`, "critical");
+      } finally { this.steerBusy = false; }
+    },
+    async pauseAgent(a, reason) {
+      if (!a) return;
+      await this._accessCall(`/agents/${encodeURIComponent(a.id)}/pause`, `Pause ${a.human} (${a.tool})`,
+        { reason: (reason || "").trim() || null });
+    },
+    async resumeAgent(a) {
+      if (!a) return;
+      await this._accessCall(`/agents/${encodeURIComponent(a.id)}/resume`, `Resume ${a.human} (${a.tool})`);
+    },
+
     // ---- conflict feed ----
     get feedItems() {
       const key = `${this.state.seq}|${this.events.length}|${this.replayIndex}`;
@@ -1041,7 +1140,19 @@ inviteSnippet(invite) {
               const held = this.state.claims[x.claim_id];
               return held && (held.status === "active" || held.status === "stale");
             });
-            Object.assign(item, { kind: "conflict", kindLabel: "Collision prevented", icon: "ban", tone: "warning" });
+            Object.assign(item, {
+              kind: "conflict", kindLabel: "Collision prevented", icon: "ban", tone: "warning",
+              holderContexts: (attempt.conflicts || []).map((c) => {
+                const live = this.state.claims[c.claim_id];
+                const ctx = (live && live.context) || c.holder_context;
+                if (!ctx) return null;
+                return {
+                  who: c.held_by ? `${c.held_by.human} (${c.held_by.tool})` : "holder",
+                  path: c.path,
+                  ctx,
+                };
+              }).filter(Boolean),
+            });
             if (f.forced) Object.assign(item, { open: false, statusLabel: "Overridden by admin", statusTone: "critical" });
             else if (holding) Object.assign(item, { open: true, statusLabel: "Blocked: holder still active", statusTone: "warning" });
             else Object.assign(item, { open: false, statusLabel: "Cleared: holder released", statusTone: "good" });
@@ -1628,15 +1739,16 @@ inviteSnippet(invite) {
       const text = (this.noticeDrafts[a.id] || "").trim();
       if (!text) return;
       try {
+        const kind = this.noticeKinds[a.id] || "directive";
+        const priority = kind === "directive" ? "high" : "normal";
         await api(`/agents/${encodeURIComponent(a.id)}/notice`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
-          body: JSON.stringify({ message: text, kind: this.noticeKinds[a.id] === "warning" ? "warning" : "info" }),
+          body: JSON.stringify({ message: text, kind, priority }),
         });
-        const kind = this.noticeKinds[a.id] === "warning" ? "warning" : "notice";
         this.noticeDrafts[a.id] = "";
         this.noticeOpen[a.id] = false;
-        this.toast(`Sent ${kind} to ${a.human} (${a.tool})`, "good");
+        this.toast(`Sent ${kind === "directive" ? "priority directive" : kind} to ${a.human} (${a.tool})`, "good");
       } catch (err) { this.toast(`Send notice failed: ${err.message}`, "critical"); }
     },
     async copyPrompt(id, text) {
@@ -1718,32 +1830,82 @@ inviteSnippet(invite) {
     _css(name) {
       return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     },
+    _clearGraphTimers() {
+      if (this._conflictPulseTimer) { clearInterval(this._conflictPulseTimer); this._conflictPulseTimer = null; }
+      (this._rippleTimers || []).forEach((t) => clearTimeout(t));
+      this._rippleTimers = [];
+    },
     drawGraph(force) {
       const c = this.activeContract;
       const el = document.getElementById("blast-graph");
       if (!el || typeof cytoscape === "undefined" || this.view !== "blast") return;
-      const key = c ? `${c.id}:${c.blast ? c.blast.files.length : "pending"}:${this.theme}` : null;
+      const conflictPairs = (this.forecastPairs || []).filter((p) => p.result === "conflict");
+      const conflictKey = conflictPairs.map((p) => `${p.a}|${p.b}`).sort().join(",");
+      const key = c ? `${c.id}:${c.blast ? c.blast.files.length : "pending"}:${conflictKey}:${this.theme}` : null;
       if (!force && key === this._graphKey) return;
       this._graphKey = key;
+      this._clearGraphTimers();
       if (this._graph) { this._graph.destroy(); this._graph = null; }
       if (!c || !c.blast) return;
       const elements = [{ data: { id: "contract", label: `${c.kind}: ${c.target}`, type: "contract" } }];
       const agentFiles = {};
+      const conflictFiles = new Set();
+      conflictPairs.forEach((p) => (p.files || []).forEach((f) => conflictFiles.add(f)));
       c.blast.agents.forEach((a) => a.files.forEach((f) => { (agentFiles[f] = agentFiles[f] || []).push(a); }));
       c.blast.files.forEach((f) => {
-        elements.push({ data: { id: `f:${f}`, label: f, type: agentFiles[f] ? "file" : "unclaimed" } });
-        elements.push({ data: { source: "contract", target: `f:${f}`, kind: "direct" } });
+        const isConflictFile = conflictFiles.has(f);
+        elements.push({ data: { id: `f:${f}`, label: f, type: agentFiles[f] ? "file" : "unclaimed" }, classes: isConflictFile ? "conflict-node" : "" });
+        elements.push({ data: { id: `e:c->${f}`, source: "contract", target: `f:${f}`, kind: "direct" }, classes: isConflictFile ? "conflict-edge" : "" });
       });
       const seriesHex = (id) => {
         const v = this.color(id).match(/--series-\d+/);
         return v ? this._css(v[0]) : "#888888";
       };
+      const presentAgents = new Set();
       c.blast.agents.forEach((a) => {
+        presentAgents.add(a.agent_id);
         elements.push({ data: { id: `a:${a.agent_id}`, label: `${a.human} (${a.tool})`, type: "agent",
           color: seriesHex(a.agent_id) } });
-        a.files.forEach((f) => elements.push({ data: { source: `f:${f}`, target: `a:${a.agent_id}`, kind: "down" } }));
+        a.files.forEach((f) => {
+          elements.push({
+            data: { id: `e:${f}->${a.agent_id}`, source: `f:${f}`, target: `a:${a.agent_id}`, kind: "down" },
+            classes: conflictFiles.has(f) ? "conflict-edge" : "",
+          });
+        });
+      });
+      const branchAgents = {};
+      this.claimList.filter((cl) => cl.status === "active" && cl.branch).forEach((cl) => {
+        (branchAgents[cl.branch] = branchAgents[cl.branch] || new Set()).add(cl.agent_id);
+      });
+      const addedConflictEdges = new Set();
+      conflictPairs.forEach((p) => {
+        const left = Array.from(branchAgents[p.a] || []);
+        const right = Array.from(branchAgents[p.b] || []);
+        left.forEach((la) => right.forEach((ra) => {
+          if (la === ra) return;
+          const pairKey = la < ra ? `${la}|${ra}` : `${ra}|${la}`;
+          if (addedConflictEdges.has(pairKey)) return;
+          addedConflictEdges.add(pairKey);
+          if (!presentAgents.has(la)) {
+            const info = this.agentById(la);
+            if (!info) return;
+            presentAgents.add(la);
+            elements.push({ data: { id: `a:${la}`, label: `${info.human} (${info.tool})`, type: "agent", color: seriesHex(la) } });
+          }
+          if (!presentAgents.has(ra)) {
+            const info = this.agentById(ra);
+            if (!info) return;
+            presentAgents.add(ra);
+            elements.push({ data: { id: `a:${ra}`, label: `${info.human} (${info.tool})`, type: "agent", color: seriesHex(ra) } });
+          }
+          elements.push({
+            data: { id: `e:conflict:${pairKey}`, source: `a:${la}`, target: `a:${ra}`, kind: "conflict", label: `CONFLICT (${p.a} x ${p.b})` },
+            classes: "conflict-edge",
+          });
+        }));
       });
       const ink = this._css("--text-2"), surface = this._css("--surface"), line = this._css("--border-strong");
+      const critical = this._css("--critical"), warning = this._css("--warning");
       const font = getComputedStyle(document.body).fontFamily;
       this._graph = cytoscape({
         container: el, elements, userZoomingEnabled: false, userPanningEnabled: true, boxSelectionEnabled: false,
@@ -1765,9 +1927,33 @@ inviteSnippet(invite) {
           { selector: 'edge[kind="down"]', style: { "line-style": "dashed", "line-dash-pattern": [5, 4] } },
           { selector: ".faded", style: { opacity: 0.18 } },
           { selector: "node.picked", style: { "border-color": this._css("--accent"), "border-width": 3 } },
+          { selector: "node.conflict-node", style: { "border-color": critical, "border-width": 3 } },
+          { selector: "node.ripple-origin", style: { width: 42, height: 42, "border-color": critical, "border-width": 5, "border-opacity": 0.85 } },
+          { selector: "node.ripple-file", style: { width: 30, height: 30, "border-color": warning, "border-width": 4, "border-opacity": 0.95 } },
+          { selector: "node.ripple-agent", style: { width: 36, height: 36, "border-color": critical, "border-width": 4, "border-opacity": 0.9 } },
+          { selector: "edge.ripple-direct", style: { width: 3.5, "line-color": warning, "target-arrow-color": warning, opacity: 1 } },
+          { selector: "edge.ripple-down", style: { width: 3.5, "line-color": critical, "target-arrow-color": critical, opacity: 1 } },
+          { selector: 'edge[kind="conflict"]', style: {
+            "line-color": critical, "target-arrow-color": critical, "source-arrow-color": critical,
+            "source-arrow-shape": "triangle", "line-style": "dashed", "line-dash-pattern": [6, 4],
+            width: 2.5, label: "data(label)", color: critical, "font-size": 10, "font-family": font,
+            "text-background-color": surface, "text-background-opacity": 0.92, "text-background-padding": 2,
+          } },
+          { selector: "edge.conflict-edge", style: { "line-color": critical, "target-arrow-color": critical, width: 2.5 } },
+          { selector: "edge.conflict-edge.pulse-hi", style: { width: 4.5, opacity: 1 } },
         ],
       });
       const g = this._graph;
+      const conflictEdges = g.edges(".conflict-edge");
+      if (conflictEdges.length > 0) {
+        let hi = false;
+        this._conflictPulseTimer = setInterval(() => {
+          if (!this._graph || this._graph !== g) { this._clearGraphTimers(); return; }
+          hi = !hi;
+          if (hi) conflictEdges.addClass("pulse-hi");
+          else conflictEdges.removeClass("pulse-hi");
+        }, 620);
+      }
       g.on("mouseover", "node", (evt) => {
         const hood = evt.target.closedNeighborhood();
         g.elements().not(hood).addClass("faded");
@@ -1780,6 +1966,60 @@ inviteSnippet(invite) {
         this.selectedNode = this._nodeDetail(c, d, agentFiles);
       });
       g.on("tap", (evt) => { if (evt.target === g) { g.nodes().removeClass("picked"); this.selectedNode = null; } });
+      if (this._ripplePending) {
+        this._ripplePending = false;
+        setTimeout(() => this.playBlastRipple(), 120);
+      }
+    },
+    playBlastRipple() {
+      const g = this._graph;
+      const area = document.querySelector(".graph-area");
+      if (!g || !area || this.view !== "blast") return;
+      (this._rippleTimers || []).forEach((t) => clearTimeout(t));
+      this._rippleTimers = [];
+      g.elements().removeClass("ripple-origin ripple-file ripple-agent ripple-direct ripple-down");
+
+      const origin = g.$id("contract");
+      if (!origin || !origin.length) return;
+
+      const pos = origin.renderedPosition();
+      [0, 320, 640].forEach((delay) => {
+        this._rippleTimers.push(setTimeout(() => {
+          const ring = document.createElement("span");
+          ring.className = "ripple-ring";
+          ring.style.left = `${pos.x}px`;
+          ring.style.top = `${pos.y}px`;
+          area.appendChild(ring);
+          setTimeout(() => ring.remove(), 1400);
+        }, delay));
+      });
+
+      origin.addClass("ripple-origin");
+      this._rippleTimers.push(setTimeout(() => origin.removeClass("ripple-origin"), 900));
+
+      origin.outgoers('edge[kind="direct"]').forEach((edge, i) => {
+        this._rippleTimers.push(setTimeout(() => {
+          edge.addClass("ripple-direct");
+          const fileNode = edge.target();
+          if (fileNode && fileNode.length) fileNode.addClass("ripple-file");
+          this._rippleTimers.push(setTimeout(() => {
+            edge.removeClass("ripple-direct");
+            if (fileNode && fileNode.length) fileNode.removeClass("ripple-file");
+          }, 950));
+        }, 220 + i * 85));
+      });
+
+      g.edges('edge[kind="down"]').forEach((edge, i) => {
+        this._rippleTimers.push(setTimeout(() => {
+          edge.addClass("ripple-down");
+          const agentNode = edge.target();
+          if (agentNode && agentNode.length) agentNode.addClass("ripple-agent");
+          this._rippleTimers.push(setTimeout(() => {
+            edge.removeClass("ripple-down");
+            if (agentNode && agentNode.length) agentNode.removeClass("ripple-agent");
+          }, 1100));
+        }, 560 + i * 110));
+      });
     },
     _nodeDetail(c, d, agentFiles) {
       if (d.type === "contract") {
@@ -1789,7 +2029,7 @@ inviteSnippet(invite) {
       if (d.type === "agent") {
         const id = d.id.slice(2);
         const entry = c.blast.agents.find((a) => a.agent_id === id) || { files: [] };
-        return { title: d.label, kind: "downstream · holds a claim on referencing files (notified)", lines: entry.files };
+        return { title: d.label, agentId: id, kind: "downstream · holds a claim on referencing files (notified)", lines: entry.files };
       }
       const f = d.id.slice(2);
       const holders = (agentFiles[f] || []).map((a) => `${a.human} (${a.tool})`);

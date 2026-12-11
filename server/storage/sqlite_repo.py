@@ -104,7 +104,7 @@ class SqliteAgents(_Base, AgentRepo):
     def _row(r) -> Agent:
         return Agent(r["id"], r["project_id"], r["human_id"], r["tool"], r["label"], r["last_seen"],
                      r["human_name"], r["revoked_at"], r["revoked_by"], r["revoked_reason"],
-                     r["human_revoked_at"])
+                     r["human_revoked_at"], r["paused_at"], r["paused_by"], r["paused_reason"])
 
     def upsert(self, agent: Agent) -> Agent:
         r = self.c.execute(
@@ -136,6 +136,11 @@ class SqliteAgents(_Base, AgentRepo):
         self.c.execute("UPDATE agents SET revoked_at=?, revoked_by=?, revoked_reason=? WHERE id=?",
                        (revoked_at, revoked_by, reason, agent_id))
 
+    def set_paused(self, agent_id: str, paused_at: str | None, paused_by: str | None,
+                   reason: str | None) -> None:
+        self.c.execute("UPDATE agents SET paused_at=?, paused_by=?, paused_reason=? WHERE id=?",
+                       (paused_at, paused_by, reason, agent_id))
+
     def list_for_human(self, human_id: str) -> list[Agent]:
         rows = self.c.execute(self._SELECT + " WHERE a.human_id=? ORDER BY a.project_id, a.id", (human_id,))
         return [self._row(r) for r in rows]
@@ -150,6 +155,7 @@ class SqliteClaims(_Base, ClaimRepo):
             lease_expires_at=r["lease_expires_at"], created_at=r["created_at"],
             released_at=r["released_at"], summary=r["summary"], forced_by=r["forced_by"],
             lease_seconds=r["lease_seconds"], approved_by=r["approved_by"],
+            context=_loads(r["context_json"], None),
         )
 
     def _attach_paths(self, claims: list[Claim]) -> list[Claim]:
@@ -168,11 +174,12 @@ class SqliteClaims(_Base, ClaimRepo):
     def add(self, claim: Claim) -> None:
         self.c.execute(
             "INSERT INTO claims (id, project_id, agent_id, branch, base_sha, task, intent, status,"
-            " lease_expires_at, created_at, released_at, summary, forced_by, lease_seconds, approved_by)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " lease_expires_at, created_at, released_at, summary, forced_by, lease_seconds, approved_by, context_json)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (claim.id, claim.project_id, claim.agent_id, claim.branch, claim.base_sha, claim.task,
              claim.intent, claim.status, claim.lease_expires_at, claim.created_at, claim.released_at,
-             claim.summary, claim.forced_by, claim.lease_seconds, claim.approved_by),
+             claim.summary, claim.forced_by, claim.lease_seconds, claim.approved_by,
+             _dumps(claim.context) if claim.context is not None else None),
         )
         self.set_paths(claim.id, claim.paths)
 
@@ -198,10 +205,11 @@ class SqliteClaims(_Base, ClaimRepo):
     def update(self, claim: Claim) -> None:
         self.c.execute(
             "UPDATE claims SET branch=?, base_sha=?, task=?, intent=?, status=?, lease_expires_at=?,"
-            " released_at=?, summary=?, forced_by=?, lease_seconds=?, approved_by=? WHERE id=?",
+            " released_at=?, summary=?, forced_by=?, lease_seconds=?, approved_by=?, context_json=? WHERE id=?",
             (claim.branch, claim.base_sha, claim.task, claim.intent, claim.status,
              claim.lease_expires_at, claim.released_at, claim.summary, claim.forced_by,
-             claim.lease_seconds, claim.approved_by, claim.id),
+             claim.lease_seconds, claim.approved_by,
+             _dumps(claim.context) if claim.context is not None else None, claim.id),
         )
 
     def set_paths(self, claim_id: str, paths: Iterable[ClaimPath]) -> None:

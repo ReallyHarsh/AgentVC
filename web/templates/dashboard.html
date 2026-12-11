@@ -7,10 +7,10 @@
   <script>
     try { document.documentElement.setAttribute("data-theme", localStorage.getItem("avcs_theme") === "light" ? "light" : "dark"); } catch (e) {}
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=17">
+  <link rel="stylesheet" href="/static/style.css?v=22">
   <script src="/static/vendor/cytoscape.min.js"></script>
-  <script src="/static/reducer.js?v=17"></script>
-  <script src="/static/app.js?v=17"></script>
+  <script src="/static/reducer.js?v=22"></script>
+  <script src="/static/app.js?v=22"></script>
   <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body>
@@ -390,14 +390,20 @@
                 </template>
                 <ul class="agent-rows">
                   <template x-for="a in agentList" :key="a.id">
-                    <li class="agent-row">
+                    <li class="agent-row" :class="[isAdmin && live && 'clickable', a.access.paused && 'is-paused', a.access.revoked && 'is-revoked']"
+                        @click="isAdmin && live && openSteer(a)"
+                        :title="isAdmin && live ? 'Click to steer, pause, or revoke this agent' : ''">
                       <span class="avatar sm" :class="`p-${a.presence}`" :style="`--c:${a.color}`" x-text="a.initials"></span>
                       <span class="agent-row-id">
                         <span class="agent-row-name" x-text="a.human"></span>
                         <span class="agent-row-sub mono" x-text="`${a.tool}${a.label ? ' · ' + a.label : ''}`"></span>
                       </span>
                       <span class="agent-row-claims" x-text="a.active ? `${plural(a.active, 'claim')}` : 'no claims'"></span>
-                      <span class="presence" :class="`p-${a.presence}`" x-text="presenceLabel(a.presence)"></span>
+                      <template x-if="a.access.paused"><span class="badge sm t-warning">Paused</span></template>
+                      <template x-if="a.access.revoked"><span class="badge sm t-critical">Revoked</span></template>
+                      <template x-if="!a.access.paused && !a.access.revoked">
+                        <span class="presence" :class="`p-${a.presence}`" x-text="presenceLabel(a.presence)"></span>
+                      </template>
                     </li>
                   </template>
                 </ul>
@@ -419,11 +425,6 @@
               </template>
             </div>
             <label class="search">
-              <span class="i" x-html="icon('search')"></span>
-              <input type="search" x-model.debounce.150ms="claimQuery" placeholder="Filter by path, agent, branch or intent" aria-label="Filter claims">
-            </label>
-          </div>
-<label class="search">
               <span class="i" x-html="icon('search')"></span>
               <input type="search" x-model.debounce.150ms="claimQuery" placeholder="Filter by path, agent, branch or intent" aria-label="Filter claims">
             </label>
@@ -511,6 +512,22 @@
                         <template x-if="c.approved_by"><span class="claim-note" x-text="`approved by ${c.approved_by}`"></span></template>
                       </div>
                       <p class="claim-intent" x-text="c.intent"></p>
+                      <template x-if="c.context">
+                        <div class="claim-context">
+                          <div class="ctx-top" x-show="c.context.progress || (c.context.symbols && c.context.symbols.length)">
+                            <template x-if="c.context.progress">
+                              <span class="badge sm t-info" x-text="c.context.progress.replace(/_/g, ' ')"></span>
+                            </template>
+                            <template x-for="sym in (c.context.symbols || [])" :key="sym">
+                              <span class="chip sm mono" x-text="sym"></span>
+                            </template>
+                          </div>
+                          <div class="ctx-summary" x-show="c.context.working_summary" x-text="c.context.working_summary"></div>
+                          <div class="ctx-assumptions" x-show="c.context.assumptions">
+                            <strong>Note:</strong> <span x-text="c.context.assumptions"></span>
+                          </div>
+                        </div>
+                      </template>
                       <div class="path-list">
                         <template x-for="p in c.paths" :key="p.path">
                           <span class="path" :class="modeMeta(p.mode).cls" :title="modeMeta(p.mode).title">
@@ -591,6 +608,20 @@
                       </span>
                     </div>
                     <p class="feed-text" x-text="f.text"></p>
+                    <template x-if="f.holderContexts && f.holderContexts.length">
+                      <div class="feed-context">
+                        <template x-for="(hc, idx) in f.holderContexts" :key="idx">
+                          <div class="feed-ctx-item">
+                            <span class="mono" x-text="`${hc.who} on ${hc.path}:`"></span>
+                            <span x-show="hc.ctx.working_summary" x-text="hc.ctx.working_summary"></span>
+                            <template x-for="sym in (hc.ctx.symbols || [])" :key="sym">
+                              <span class="chip sm mono" x-text="sym"></span>
+                            </template>
+                            <span class="muted" x-show="hc.ctx.assumptions" x-text="`· ${hc.ctx.assumptions}`"></span>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
                     <div class="feed-meta mono">
                       <span x-text="`#${f.seq}`"></span><span x-text="`${date(f.ts)} ${time(f.ts)}`"></span>
                       <button class="link-btn" @click="replayTo(f.seq)" title="Replay the ledger to this moment">Replay to here</button>
@@ -620,8 +651,9 @@
           </template>
           <div class="agent-grid">
             <template x-for="a in agentList" :key="a.id">
-              <article class="card agent-card" :class="a.access.revoked && 'is-revoked'">
-                <div class="agent-head">
+              <article class="card agent-card" :class="[a.access.revoked && 'is-revoked', a.access.paused && 'is-paused']">
+                <div class="agent-head" :class="isAdmin && live && 'clickable'" @click="isAdmin && live && openSteer(a)"
+                     :title="isAdmin && live ? 'Click to steer or freeze this agent' : ''">
                   <span class="avatar lg" :class="`p-${a.presence}`" :style="`--c:${a.color}`" x-text="a.initials"></span>
                   <div class="agent-id">
                     <div class="agent-name" x-text="a.human"></div>
@@ -630,8 +662,13 @@
                       <template x-if="a.label"><span class="chip chip-branch"><span class="i" x-html="icon('branch')"></span><span x-text="a.label"></span></span></template>
                     </div>
                   </div>
-                  <template x-if="!a.access.revoked">
+                  <template x-if="!a.access.revoked && !a.access.paused">
                     <span class="presence" :class="`p-${a.presence}`" :title="`Last seen ${ago(a.lastSeen)}`" x-text="presenceLabel(a.presence)"></span>
+                  </template>
+                  <template x-if="a.access.paused">
+                    <span class="badge t-warning" :title="`Paused by ${a.access.by} ${ago(a.access.at)}${a.access.reason ? ': ' + a.access.reason : ''}`">
+                      <span class="i" x-html="icon('pause')"></span><span>Paused</span>
+                    </span>
                   </template>
                   <template x-if="a.access.revoked">
                     <span class="badge t-critical" :title="`${a.access.label} by ${a.access.by} ${ago(a.access.at)}${a.access.reason ? ': ' + a.access.reason : ''}`">
@@ -639,6 +676,12 @@
                     </span>
                   </template>
                 </div>
+
+                <template x-if="a.access.paused">
+                  <div class="paused-note">
+                    <span x-text="`Paused by ${a.access.by} ${ago(a.access.at)} — lease frozen, git push blocked`"></span><template x-if="a.access.reason"><span x-text="`: ${a.access.reason}`"></span></template>
+                  </div>
+                </template>
 
                 <template x-if="a.access.revoked">
                   <div class="revoked-note">
@@ -688,7 +731,16 @@
                 <div class="agent-foot">
                   <button class="btn sm ghost" @click="filterClaimsBy(a.human)" x-show="a.files.length">View claims</button>
                   <template x-if="isAdmin && live && !a.access.revoked">
+                    <button class="btn sm primary" @click="openSteer(a)"><span class="i" x-html="icon('zap')"></span><span>Steer</span></button>
+                  </template>
+                  <template x-if="isAdmin && live && !a.access.revoked">
                     <button class="btn sm" @click="toggleNotice(a.id)"><span class="i" x-html="icon('message')"></span><span x-text="noticeOpen[a.id] ? 'Cancel' : 'Send notice'"></span></button>
+                  </template>
+                  <template x-if="isAdmin && live && !a.access.revoked && !a.access.paused">
+                    <button class="btn sm" @click="pauseAgent(a)" :disabled="accessBusy" title="One-click freeze: blocks claims and next git push"><span class="i" x-html="icon('pause')"></span><span>Pause</span></button>
+                  </template>
+                  <template x-if="isAdmin && live && a.access.paused">
+                    <button class="btn sm" @click="resumeAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('play')"></span><span>Resume</span></button>
                   </template>
                   <template x-if="isAdmin && live && !a.access.revoked">
                     <button class="btn sm danger-ghost" @click="revokeAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('userX')"></span><span>Revoke</span></button>
@@ -699,10 +751,11 @@
                 </div>
                 <form class="notice-form" x-show="isAdmin && live && noticeOpen[a.id]" @submit.prevent="sendNotice(a)" x-cloak>
                   <select x-model="noticeKinds[a.id]" aria-label="Notice type" class="notice-kind">
-                    <option value="info">Notice</option>
+                    <option value="directive">Directive</option>
                     <option value="warning">Warning</option>
+                    <option value="info">Notice</option>
                   </select>
-                  <input type="text" x-model="noticeDrafts[a.id]" :placeholder="noticeKinds[a.id] === 'warning' ? 'Warning recorded against this agent...' : 'Message to agent inbox...'" required aria-label="Notice message">
+                  <input type="text" x-model="noticeDrafts[a.id]" :placeholder="noticeKinds[a.id] === 'warning' ? 'Warning recorded against this agent...' : (noticeKinds[a.id] === 'info' ? 'Message to agent inbox...' : 'Priority directive (e.g. Use JWT instead of cookies)...')" required aria-label="Notice message">
                   <button class="btn sm primary" type="submit">Send</button>
                 </form>
               </article>
@@ -838,12 +891,21 @@
                         <td class="num mono-num" x-text="a.claims.length"></td>
                         <td class="num"><button class="link-v mono-num" :class="a.warnings.worst && `t-${severityMeta(a.warnings.worst).tone}`" @click="showAgentWarnings(a.id)" x-text="a.warnings.total"></button></td>
                         <td>
-                          <span class="badge" :class="`t-${a.access.tone}`"><span class="i" x-html="icon(a.access.revoked ? 'userX' : 'checkCircle')"></span><span x-text="a.access.label"></span></span>
-                          <template x-if="a.access.revoked">
+                          <span class="badge" :class="`t-${a.access.tone}`"><span class="i" x-html="icon(a.access.revoked ? 'userX' : (a.access.paused ? 'pause' : 'checkCircle'))"></span><span x-text="a.access.label"></span></span>
+                          <template x-if="a.access.revoked || a.access.paused">
                             <div class="access-why sm muted" x-text="`by ${a.access.by} ${ago(a.access.at)}${a.access.reason ? ' · ' + a.access.reason : ''}`"></div>
                           </template>
                         </td>
                         <td class="actions-col">
+                          <template x-if="isAdmin && live && !a.access.revoked">
+                            <button class="btn sm ghost" @click="openSteer(a)"><span class="i" x-html="icon('zap')"></span>Steer</button>
+                          </template>
+                          <template x-if="isAdmin && live && !a.access.revoked && !a.access.paused">
+                            <button class="btn sm" @click="pauseAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('pause')"></span>Pause</button>
+                          </template>
+                          <template x-if="isAdmin && live && a.access.paused">
+                            <button class="btn sm" @click="resumeAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('play')"></span>Resume</button>
+                          </template>
                           <template x-if="isAdmin && live && !a.access.revoked">
                             <button class="btn sm danger-ghost" @click="revokeAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('userX')"></span>Revoke</button>
                           </template>
@@ -1347,6 +1409,7 @@
                       <div class="card-head">
                         <h2>Impact graph</h2>
                         <div class="graph-tools">
+                          <button class="btn sm ghost" @click="playBlastRipple()" title="Animate blast-radius ripple from the changed interface"><span class="i" x-html="icon('activity')"></span>Ripple</button>
                           <button class="icon-btn sm" @click="graphZoom(1.2)" title="Zoom in" aria-label="Zoom in"><span class="i" x-html="icon('plus')"></span></button>
                           <button class="icon-btn sm" @click="graphZoom(1 / 1.2)" title="Zoom out" aria-label="Zoom out"><span class="i" x-html="icon('minus')"></span></button>
                           <button class="icon-btn sm" @click="graphFit()" title="Fit to view" aria-label="Fit graph"><span class="i" x-html="icon('fit')"></span></button>
@@ -1360,6 +1423,11 @@
                               <div class="node-kind" x-text="selectedNode.kind"></div>
                               <div class="node-title mono" x-text="selectedNode.title"></div>
                               <template x-for="(l, i) in selectedNode.lines" :key="i"><div class="node-line mono" x-text="l"></div></template>
+                              <template x-if="isAdmin && live && selectedNode.agentId">
+                                <div style="margin-top:8px;">
+                                  <button class="btn sm primary" @click="openSteer(selectedNode.agentId)"><span class="i" x-html="icon('zap')"></span>Steer / Pause agent</button>
+                                </div>
+                              </template>
                             </div>
                           </template>
                         </div>
@@ -1370,6 +1438,7 @@
                           <span><span class="gl gl-file"></span>direct: claimed file</span>
                           <span><span class="gl gl-unclaimed"></span>direct: unclaimed file</span>
                           <span><span class="gl gl-agent"></span><span class="gl-dash"></span>downstream agent</span>
+                          <span><span class="gl gl-conflict"></span>conflict branch pair</span>
                         </div>
                         <span class="muted sm">Hover to trace, click for details, drag to pan.</span>
                       </div>
@@ -1611,7 +1680,101 @@
       </template>
 
       <!-- ===================== Admin ===================== -->
-  
+      <template x-if="view === 'admin'">
+        <section class="view">
+          <template x-if="!isAdmin">
+            <div class="empty"><span class="empty-icon" x-html="icon('shield')"></span><h3>Admins only</h3><p>Ask an administrator for access to project controls.</p></div>
+          </template>
+          <template x-if="isAdmin">
+            <div class="stack">
+              <div class="callout">
+                <span class="i t-warning" x-html="icon('alert')"></span>
+                <div><strong>Admin actions change the shared ledger for every agent on this project.</strong>
+                  <span class="muted">Each one asks for confirmation, sends a CSRF header, and is re-checked by the server. Approve and Release live on <a href="#claims">Claims</a>, Force on <a href="#conflicts">Conflicts</a>, and Send notice on <a href="#agents">Agents</a>.</span></div>
+              </div>
+
+              <div class="grid">
+                <div class="card span-5">
+                  <div class="card-head"><h2><span class="i head-i" x-html="icon('database')"></span>Mirror &amp; analysis</h2></div>
+                  <div class="card-body form">
+                    <p class="muted sm">Fetch the read-only repository mirror now, then recompute merge forecasts and honesty scores (<code>POST /admin/sync</code>).</p>
+                    <div class="form-actions">
+                      <button class="btn" @click="syncMirror()" :disabled="syncing || !live">
+                        <span class="i" :class="syncing && 'spin'" x-html="icon('refresh')"></span><span x-text="syncing ? 'Syncing...' : 'Sync Mirror'"></span></button>
+                    </div>
+                    <template x-if="lastSync">
+                      <div class="note-box" :class="lastSync.ok ? 'ok' : 'bad'"><span x-text="lastSync.text"></span><span class="muted mono" x-text="` · ${time(lastSync.at)} UTC`"></span></div>
+                    </template>
+                  </div>
+                  <div class="divider"></div>
+                  <div class="card-head"><h2><span class="i head-i" x-html="icon('present')"></span>Presenter mode</h2>
+                    <label class="switch"><input type="checkbox" x-model="showDemo"><span class="switch-track"></span><span class="sr-only">Presenter mode</span></label>
+                  </div>
+                  <div class="card-body"><p class="muted sm">Shows a demo progress strip on every page. The full checklist is below.</p></div>
+                </div>
+
+                <div class="card span-7 danger-zone">
+                  <div class="card-head">
+                    <div><h2><span class="i head-i" x-html="icon('sliders')"></span>Project Policies (<span class="mono" x-text="project"></span>)</h2>
+                      <p class="card-sub">Server authoritative. Loosening protection asks for explicit confirmation.</p></div>
+                  </div>
+                  <div class="card-body form">
+                    <label class="check"><input type="checkbox" x-model="policyForm.require_claim">
+                      <span><code>require_claim</code>: block unclaimed edits in verify (otherwise warn)</span></label>
+                    <label class="check"><input type="checkbox" x-model="policyForm.disallow_top_level_dir_exclusive">
+                      <span>Block top-level exclusive dirs (e.g. <code>src/</code>)</span></label>
+                    <label class="field inline"><span>Max exclusive paths per claim</span>
+                      <input type="number" min="1" max="500" x-model.number="policyForm.max_exclusive_paths"></label>
+                    <label class="field"><span>Protected patterns (one per line, supports globs like <code>*.lock</code>)</span>
+                      <textarea class="mono" rows="5" x-model="policyForm.protected_text"></textarea></label>
+                    <template x-if="policyDiff.removed.length || policyDiff.added.length">
+                      <div class="policy-diff">
+                        <template x-for="p in policyDiff.removed" :key="'r' + p"><span class="diff-chip del mono" x-text="`− ${p}`"></span></template>
+                        <template x-for="p in policyDiff.added" :key="'a' + p"><span class="diff-chip add mono" x-text="`+ ${p}`"></span></template>
+                      </div>
+                    </template>
+                    <div class="form-actions">
+                      <button class="btn primary" @click="savePolicies()" :disabled="savingPolicies || !live" x-text="savingPolicies ? 'Saving...' : 'Save Policies'"></button>
+                      <button class="btn ghost" @click="resetPolicyForm()">Reset</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h2>Live Demo Presenter Checklist (Antigravity + OpenCode)</h2>
+                  <span class="count" x-text="`${demoStages.filter(s => s.done).length}/${demoStages.length} complete`"></span>
+                </div>
+                <div class="card-body flush">
+                  <ol class="checklist">
+                    <template x-for="s in demoStages" :key="s.id">
+                      <li class="check-step" :class="s.status">
+                        <span class="check-mark"><span class="i" x-html="icon(s.status === 'done' ? 'check' : (s.status === 'active' ? 'chevronRight' : 'clock'))"></span></span>
+                        <div class="check-main">
+                          <div class="check-title"><span x-text="s.title"></span>
+                            <span class="badge sm" :class="s.status === 'done' ? 't-good' : (s.status === 'active' ? 't-info' : 't-neutral')" x-text="s.status === 'done' ? 'Done' : (s.status === 'active' ? 'Next' : 'Waiting')"></span></div>
+                          <div class="muted sm" x-text="`${s.who} · ${s.detail}`"></div>
+                          <div class="code-block slim">
+                            <pre class="mono" x-text="s.prompt"></pre>
+                            <button class="icon-btn sm copy-btn" @click="copyPrompt(s.id, s.prompt)" :title="copiedStep === s.id ? 'Copied!' : 'Copy prompt'">
+                              <span class="i" x-html="icon(copiedStep === s.id ? 'check' : 'copy')"></span></button>
+                          </div>
+                        </div>
+                      </li>
+                    </template>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          </template>
+        </section>
+      </template>
+
+      </div>
+      </template>
+    </main>
+
     <!-- ===================== Replay bar ===================== -->
     <footer class="replay" aria-label="Time-travel replay">
       <div class="replay-controls">
@@ -1643,6 +1806,90 @@
         <button class="icon-btn xs" @click="dismissToast(t.id)" aria-label="Dismiss"><span class="i" x-html="icon('x')"></span></button>
       </div>
     </template>
+  </div>
+
+  <!-- ===================== Control Tower: Steer & Freeze modal ===================== -->
+  <div class="modal-backdrop" x-show="steerAgent" x-transition.opacity x-cloak @click.self="closeSteer()">
+    <div class="modal steer-modal" role="dialog" aria-modal="true" aria-labelledby="steer-title">
+      <template x-if="steerAgent">
+        <div>
+          <div class="modal-head">
+            <span class="avatar lg" :class="`p-${steerAgent.presence}`" :style="`--c:${steerAgent.color}`" x-text="steerAgent.initials"></span>
+            <div style="flex:1; min-width:0;">
+              <h2 id="steer-title" x-text="`Control Tower: ${steerAgent.human} (${steerAgent.tool})`"></h2>
+              <p class="muted mono" x-text="`${steerAgent.id}${steerAgent.label ? ' · ' + steerAgent.label : ''}`"></p>
+            </div>
+            <span class="badge" :class="`t-${steerAgent.access.tone}`" x-text="steerAgent.access.label"></span>
+          </div>
+
+          <template x-if="steerAgent.claims && steerAgent.claims.length">
+            <div class="steer-context">
+              <div class="mini-title">Current working context</div>
+              <template x-for="cl in steerAgent.claims.slice(0, 3)" :key="cl.id">
+                <div class="steer-ctx-row">
+                  <div class="mono sm" x-text="`${cl.paths.map(p => p.path).join(', ')} — ${cl.intent}`"></div>
+                  <template x-if="cl.context">
+                    <div class="sm muted">
+                      <span x-show="cl.context.progress" x-text="`[${cl.context.progress}] `"></span>
+                      <span x-show="cl.context.working_summary" x-text="cl.context.working_summary"></span>
+                      <span x-show="cl.context.symbols && cl.context.symbols.length" x-text="` (${cl.context.symbols.join(', ')})`"></span>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <div class="steer-section">
+            <div class="mini-title">Steer mid-flight (delivered on next claim / check / heartbeat)</div>
+            <div class="steer-presets">
+              <template x-for="preset in steerPresets" :key="preset">
+                <button type="button" class="btn xs ghost" @click="steerText = preset" x-text="preset"></button>
+              </template>
+            </div>
+            <form class="form" @submit.prevent="sendDirective()">
+              <div class="field-row">
+                <label class="field">
+                  <span>Type</span>
+                  <select x-model="steerKind">
+                    <option value="directive">Priority Directive (high)</option>
+                    <option value="warning">Admin Warning</option>
+                    <option value="info">Info Notice</option>
+                  </select>
+                </label>
+                <label class="field" style="flex:2;">
+                  <span>Directive</span>
+                  <input type="text" x-model="steerText" placeholder="e.g. Use JWT instead of session cookies" required>
+                </label>
+              </div>
+              <div class="modal-actions" style="margin-top:10px; justify-content:space-between;">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <template x-if="!steerAgent.access.revoked && !steerAgent.access.paused">
+                    <button type="button" class="btn sm" @click="pauseAgent(steerAgent, 'Frozen from Control Tower')" :disabled="accessBusy">
+                      <span class="i" x-html="icon('pause')"></span>Pause / Freeze Lease
+                    </button>
+                  </template>
+                  <template x-if="steerAgent.access.paused">
+                    <button type="button" class="btn sm" @click="resumeAgent(steerAgent)" :disabled="accessBusy">
+                      <span class="i" x-html="icon('play')"></span>Resume Session
+                    </button>
+                  </template>
+                  <template x-if="!steerAgent.access.revoked">
+                    <button type="button" class="btn sm danger-ghost" @click="closeSteer(); revokeAgent(steerAgent)" :disabled="accessBusy">
+                      <span class="i" x-html="icon('userX')"></span>Revoke Session
+                    </button>
+                  </template>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn ghost" @click="closeSteer()">Close</button>
+                  <button type="submit" class="btn primary" :disabled="steerBusy || !steerText.trim()" x-text="steerBusy ? 'Sending...' : 'Send Directive'"></button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </template>
+    </div>
   </div>
 
   <!-- ===================== Confirmation dialog ===================== -->

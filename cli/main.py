@@ -79,9 +79,16 @@ def _holder(h: dict) -> str:
 def _print_unread(notices: list[dict[str, Any]]) -> None:
     if not notices:
         return
-    typer.secho(f"NOTICE: {len(notices)} unread notice(s) — run `avcs inbox`:", fg=typer.colors.YELLOW, err=True)
-    for n in notices[:5]:
-        typer.secho(f"  [{n.get('kind', 'info')}] {n.get('summary', '')}", fg=typer.colors.YELLOW, err=True)
+    high = [n for n in notices if n.get("kind") == "directive" or n.get("priority") == "high"]
+    if high:
+        typer.secho(f"PRIORITY DIRECTIVE ({len(high)}):", fg=typer.colors.RED, bold=True, err=True)
+        for n in high[:5]:
+            typer.secho(f"  >> {n.get('summary', '')}", fg=typer.colors.RED, err=True)
+    normal = [n for n in notices if n not in high]
+    if normal:
+        typer.secho(f"NOTICE: {len(normal)} unread notice(s) — run `avcs inbox`:", fg=typer.colors.YELLOW, err=True)
+        for n in normal[:5]:
+            typer.secho(f"  [{n.get('kind', 'info')}] {n.get('summary', '')}", fg=typer.colors.YELLOW, err=True)
 
 
 def _policy_payload(config: dict[str, Any]) -> dict[str, Any]:
@@ -163,6 +170,22 @@ def status(as_json: bool = typer.Option(False, "--json")):
         typer.echo(f"decision: {d['text']}")
 
 
+def _print_holder_context(ctx_data: dict[str, Any] | None) -> None:
+    if not ctx_data:
+        return
+    parts: list[str] = []
+    if ctx_data.get("progress"):
+        parts.append(f"stage={ctx_data['progress']}")
+    if ctx_data.get("symbols"):
+        parts.append(f"symbols={', '.join(ctx_data['symbols'])}")
+    if ctx_data.get("working_summary"):
+        parts.append(f"working={ctx_data['working_summary']}")
+    if ctx_data.get("assumptions"):
+        parts.append(f"assumptions={ctx_data['assumptions']}")
+    if parts:
+        typer.echo(f"    context: {' | '.join(parts)}")
+
+
 @app.command()
 def claim(
     paths: list[str] = typer.Argument(..., help="Files, folders or globs (expanded locally)"),
@@ -170,13 +193,26 @@ def claim(
     task: str = typer.Option("", "--task", "-t"),
     shared: bool = typer.Option(False, "--shared", help="Depend on these paths instead of editing them"),
     lease: Optional[int] = typer.Option(None, "--lease", help="Lease seconds"),
+    summary: str = typer.Option("", "--summary", "-m", help="Initial working summary for other agents"),
+    symbols: str = typer.Option("", "--symbols", help="Comma-separated symbols being modified"),
+    assumptions: str = typer.Option("", "--assumptions", help="Caller/interface assumptions"),
+    progress: Optional[str] = typer.Option(None, "--progress", help="exploring | editing | testing | ready_to_release"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Claim paths before editing them."""
     ws, client = _client()
     expanded = _call(expand_paths, paths, ws.root, Path.cwd())
+    ctx_payload: dict[str, Any] = {}
+    if summary.strip():
+        ctx_payload["working_summary"] = summary.strip()
+    if symbols.strip():
+        ctx_payload["symbols"] = [s.strip() for s in symbols.split(",") if s.strip()]
+    if assumptions.strip():
+        ctx_payload["assumptions"] = assumptions.strip()
+    if progress:
+        ctx_payload["progress"] = progress
     result = _call(client.claim, expanded, intent, task, "shared" if shared else "exclusive",
-                   ws.branch(), ws.base_sha(), lease)
+                   ws.branch(), ws.base_sha(), lease, ctx_payload or None)
     if as_json:
         _out(result, True)
     else:
@@ -184,6 +220,7 @@ def claim(
         for c in result.get("conflicts", []):
             typer.echo(f"  CONFLICT {c['path']} held by {_holder(c)}: {c['intent']} "
                        f"(lease until {c['lease_expires_at']})")
+            _print_holder_context(c.get("holder_context"))
         for w in result.get("warnings", []):
             typer.echo(f"  warning {w['kind']}: {w['path']}")
         if result.get("suggestion"):
@@ -206,8 +243,30 @@ def check(paths: list[str] = typer.Argument(...), as_json: bool = typer.Option(F
     typer.echo("allowed" if result["allowed"] else "NOT allowed")
     for h in result["held_by"]:
         typer.echo(f"  {h['path']} held ({h['mode']}) by {h['human']} ({h['tool']}): {h['intent']}")
+        _print_holder_context(h.get("holder_context"))
     for p in result["protected"]:
         typer.echo(f"  {p} is protected (needs human approval)")
+
+
+@app.command()
+def context(
+    claim_id: str,
+    summary: str = typer.Option("", "--summary", "-m", help="Current working summary"),
+    symbols: str = typer.Option("", "--symbols", help="Comma-separated symbols being modified"),
+    assumptions: str = typer.Option("", "--assumptions", help="Caller/interface assumptions"),
+    progress: Optional[str] = typer.Option(None, "--progress", help="exploring | editing | testing | ready_to_release"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Update working context on an active claim so other agents understand what you are changing."""
+    _, client = _client()
+    sym_list = [s.strip() for s in symbols.split(",") if s.strip()] if symbols.strip() else None
+    result = _call(client.update_context, claim_id, summary, sym_list, assumptions, progress)
+    if as_json:
+        _out(result, True)
+    else:
+        typer.echo(f"updated context on {claim_id}")
+        _print_holder_context(result.get("context"))
+        _print_unread(result.get("unread_notices") or [])
 
 
 @app.command()
@@ -309,6 +368,8 @@ def verify(
         soft_fail(str(exc))
         return
     except ApiError as exc:
+        if exc.status in (401, 403):
+            _fail(format_api_error(exc, ws.server_url))
         soft_fail(f"server error {exc.status}: {exc.detail}")
         return
     except (WorkspaceError, ValueError, OSError) as exc:
