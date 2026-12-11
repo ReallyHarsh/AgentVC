@@ -35,7 +35,8 @@ class _Base:
 class SqliteHumans(_Base, HumanRepo):
     @staticmethod
     def _row(r) -> Human:
-        return Human(r["id"], r["name"], r["token_hash"], bool(r["is_admin"]), r["created_at"])
+        return Human(r["id"], r["name"], r["token_hash"], bool(r["is_admin"]), r["created_at"],
+                     r["revoked_at"], r["revoked_by"], r["revoked_reason"])
 
     def add(self, human: Human) -> None:
         self.c.execute(
@@ -60,6 +61,11 @@ class SqliteHumans(_Base, HumanRepo):
 
     def set_token_hash(self, human_id: str, token_hash: str) -> None:
         self.c.execute("UPDATE humans SET token_hash=? WHERE id=?", (token_hash, human_id))
+
+    def set_revoked(self, human_id: str, revoked_at: str | None, revoked_by: str | None,
+                    reason: str | None) -> None:
+        self.c.execute("UPDATE humans SET revoked_at=?, revoked_by=?, revoked_reason=? WHERE id=?",
+                       (revoked_at, revoked_by, reason, human_id))
 
 
 class SqliteProjects(_Base, ProjectRepo):
@@ -91,12 +97,14 @@ class SqliteProjects(_Base, ProjectRepo):
 
 
 class SqliteAgents(_Base, AgentRepo):
-    _SELECT = ("SELECT a.*, h.name AS human_name FROM agents a JOIN humans h ON h.id = a.human_id")
+    _SELECT = ("SELECT a.*, h.name AS human_name, h.revoked_at AS human_revoked_at"
+               " FROM agents a JOIN humans h ON h.id = a.human_id")
 
     @staticmethod
     def _row(r) -> Agent:
         return Agent(r["id"], r["project_id"], r["human_id"], r["tool"], r["label"], r["last_seen"],
-                     r["human_name"])
+                     r["human_name"], r["revoked_at"], r["revoked_by"], r["revoked_reason"],
+                     r["human_revoked_at"])
 
     def upsert(self, agent: Agent) -> Agent:
         r = self.c.execute(
@@ -122,6 +130,15 @@ class SqliteAgents(_Base, AgentRepo):
 
     def touch(self, agent_id: str, ts: str) -> None:
         self.c.execute("UPDATE agents SET last_seen=? WHERE id=?", (ts, agent_id))
+
+    def set_revoked(self, agent_id: str, revoked_at: str | None, revoked_by: str | None,
+                    reason: str | None) -> None:
+        self.c.execute("UPDATE agents SET revoked_at=?, revoked_by=?, revoked_reason=? WHERE id=?",
+                       (revoked_at, revoked_by, reason, agent_id))
+
+    def list_for_human(self, human_id: str) -> list[Agent]:
+        rows = self.c.execute(self._SELECT + " WHERE a.human_id=? ORDER BY a.project_id, a.id", (human_id,))
+        return [self._row(r) for r in rows]
 
 
 class SqliteClaims(_Base, ClaimRepo):

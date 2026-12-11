@@ -5,8 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 
 from server.api.deps import current_human, get_ctx
-from server.models.api import AdminNoticeRequest, SessionRequest, SessionResponse
-from server.services import agent_service
+from server.models.api import AdminNoticeRequest, RevokeRequest, SessionRequest, SessionResponse
+from server.services import access_service, agent_service
 from server.services.common import Caller, ServiceContext
 
 router = APIRouter(tags=["agents"])
@@ -29,3 +29,17 @@ def send_agent_notice(agent_id: str, body: AdminNoticeRequest, caller: Caller = 
                       ctx: ServiceContext = Depends(get_ctx)):
     """Admin: send a notice directly to an agent's inbox."""
     return agent_service.send_notice(ctx, caller, agent_id, body.message, kind=body.kind)
+
+
+@router.post("/agents/{agent_id}/revoke", tags=["admin"])
+def revoke_agent(agent_id: str, body: RevokeRequest | None = None, caller: Caller = Depends(current_human),
+                 ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: revoke one agent session. Its X-Agent-Id is refused from now on and its live
+    claims are abandoned."""
+    return access_service.revoke_agent(ctx, caller, agent_id, body.reason if body else None)
+
+
+@router.post("/agents/{agent_id}/restore", tags=["admin"])
+def restore_agent(agent_id: str, caller: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: allow a revoked agent session to work again."""
+    return access_service.restore_agent(ctx, caller, agent_id)

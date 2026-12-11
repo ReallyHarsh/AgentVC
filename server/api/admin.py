@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, Query, Request
 from server.analysis import forecast, honesty
 from server.api.deps import current_human, get_ctx
 from server.gitmirror import GitError
-from server.models.api import PolicySyncRequest
-from server.services import project_service
+from server.models.api import PolicySyncRequest, RevokeRequest
+from server.services import access_service, project_service
 from server.services.common import Caller, Forbidden, ServiceContext
 
 router = APIRouter(tags=["analysis"])
@@ -78,3 +78,23 @@ def admin_sync(request: Request, project: str | None = Query(default=None, max_l
             "honesty_claims": honesty_count,
         })
     return {"ok": True, "projects": synced}
+
+
+@router.get("/admin/humans", tags=["admin"])
+def list_humans(caller: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: every human with their access status and agent sessions."""
+    return access_service.list_humans(ctx, caller)
+
+
+@router.post("/admin/humans/{name}/revoke", tags=["admin"])
+def revoke_human(name: str, body: RevokeRequest | None = None, caller: Caller = Depends(current_human),
+                 ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: revoke a human's token. Every request with it fails, across all their agent
+    sessions, the CLI, MCP and the dashboard; their live claims are abandoned."""
+    return access_service.revoke_human(ctx, caller, name, body.reason if body else None)
+
+
+@router.post("/admin/humans/{name}/restore", tags=["admin"])
+def restore_human(name: str, caller: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: re-enable a revoked human's existing token."""
+    return access_service.restore_human(ctx, caller, name)

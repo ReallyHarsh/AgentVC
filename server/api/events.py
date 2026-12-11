@@ -27,8 +27,10 @@ def list_events(project: str = Query(min_length=1, max_length=64), since: int = 
 def stream(request: Request, project: str = Query(min_length=1, max_length=64),
            since: int | None = Query(default=None, ge=0),
            last_event_id: str | None = Header(default=None),
-           _: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
-    """SSE of new events. Reconnecting clients resume from `Last-Event-ID`."""
+           caller: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
+    """SSE of new events. Reconnecting clients resume from `Last-Event-ID`.
+
+    The stream ends (after an `access.revoked` event) once the caller's access is revoked."""
     with ctx.storage.read() as uow:
         project_service.get_project(uow, project)
     start = since
@@ -38,8 +40,14 @@ def stream(request: Request, project: str = Query(min_length=1, max_length=64),
         with ctx.storage.read() as uow:
             recent = uow.events.recent(project, 1)
         start = recent[-1].seq if recent else 0
+
+    def still_allowed() -> bool:
+        with ctx.storage.read() as uow:
+            human = uow.humans.get(caller.human_id)
+        return human is not None and not human.revoked_at
+
     return StreamingResponse(
-        event_stream(request, ctx, project, start),
+        event_stream(request, ctx, project, start, still_allowed),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

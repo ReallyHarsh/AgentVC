@@ -13,7 +13,7 @@ import typer
 import yaml
 
 from server.config import Settings
-from server.services import auth_service, project_service
+from server.services import access_service, auth_service, project_service
 from server.services.common import ServiceContext, ServiceError
 from server.storage.sqlite_repo import SqliteStorage
 
@@ -54,7 +54,22 @@ def rotate_token(name: str):
 def list_humans():
     with _ctx().storage.read() as uow:
         for h in uow.humans.list():
-            typer.echo(f"{h.name}\t{'admin' if h.is_admin else 'member'}\t{h.created_at}")
+            status = f"revoked {h.revoked_at} by {h.revoked_by}" if h.revoked_at else "active"
+            typer.echo(f"{h.name}\t{'admin' if h.is_admin else 'member'}\t{h.created_at}\t{status}")
+
+
+@app.command("revoke-human")
+def revoke_human(name: str, reason: Optional[str] = typer.Option(None, "--reason", help="Shown on the dashboard")):
+    """Revoke a human's access: their token stops working and their live claims are abandoned."""
+    result = _run(access_service.operator_revoke_human, _ctx(), name, reason)
+    typer.echo(f"Revoked {name}; abandoned {len(result['released_claims'])} claim(s).")
+
+
+@app.command("restore-human")
+def restore_human(name: str):
+    """Restore a revoked human's existing token (use rotate-token too if it may have leaked)."""
+    _run(access_service.operator_restore_human, _ctx(), name)
+    typer.echo(f"Restored {name}.")
 
 
 @app.command("add-project")

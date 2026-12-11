@@ -22,6 +22,9 @@ class Human:
     token_hash: str
     is_admin: bool
     created_at: str
+    revoked_at: str | None = None
+    revoked_by: str | None = None
+    revoked_reason: str | None = None
 
 
 @dataclass
@@ -43,6 +46,10 @@ class Agent:
     label: str | None
     last_seen: str | None
     human_name: str = ""
+    revoked_at: str | None = None
+    revoked_by: str | None = None
+    revoked_reason: str | None = None
+    human_revoked_at: str | None = None
 
 
 @dataclass
@@ -164,6 +171,10 @@ class HumanRepo(ABC):
     def list(self) -> list[Human]: ...
     @abstractmethod
     def set_token_hash(self, human_id: str, token_hash: str) -> None: ...
+    @abstractmethod
+    def set_revoked(self, human_id: str, revoked_at: str | None, revoked_by: str | None,
+                    reason: str | None) -> None:
+        """Revoke (revoked_at set) or restore (all None) a human's access."""
 
 
 class ProjectRepo(ABC):
@@ -187,6 +198,12 @@ class AgentRepo(ABC):
     def list(self, project_id: str) -> list[Agent]: ...
     @abstractmethod
     def touch(self, agent_id: str, ts: str) -> None: ...
+    @abstractmethod
+    def set_revoked(self, agent_id: str, revoked_at: str | None, revoked_by: str | None,
+                    reason: str | None) -> None:
+        """Revoke (revoked_at set) or restore (all None) one agent session."""
+    @abstractmethod
+    def list_for_human(self, human_id: str) -> list[Agent]: ...
 
 
 class ClaimRepo(ABC):

@@ -7,10 +7,10 @@
   <script>
     try { document.documentElement.setAttribute("data-theme", localStorage.getItem("avcs_theme") === "light" ? "light" : "dark"); } catch (e) {}
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=7">
+  <link rel="stylesheet" href="/static/style.css?v=17">
   <script src="/static/vendor/cytoscape.min.js"></script>
-  <script src="/static/reducer.js?v=7"></script>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/reducer.js?v=17"></script>
+  <script src="/static/app.js?v=17"></script>
   <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body>
@@ -29,7 +29,7 @@
   </div>
 {% else %}
 <script id="avcs-policy" type="application/json">{{ policy | tojson }}</script>
-<div class="app" x-data="dashboard({{ project | tojson | forceescape }}, {{ is_admin | tojson | forceescape }})"
+<div class="app" x-data="dashboard({{ project | tojson | forceescape }}, {{ is_admin | tojson | forceescape }})" data-me="{{ human }}"
      :class="{ 'nav-open': navOpen, 'is-replay': !live }" @keydown.escape.window="onEscape()">
 
   <!-- ===================== Sidebar ===================== -->
@@ -59,9 +59,9 @@
         <div class="nav-group">
           <div class="nav-label" x-text="group.name"></div>
           <template x-for="item in group.items" :key="item.id">
-            <a class="nav-item" :href="`#${item.id}`" :class="view === item.id && 'active'"
+            <a class="nav-item" :href="`#${item.id}`" :class="[`tint-${item.tint}`, view === item.id && 'active']"
                :aria-current="view === item.id ? 'page' : null">
-              <span class="i" x-html="icon(item.icon)"></span>
+              <span class="nav-ico"><span class="i" x-html="icon(item.icon)"></span></span>
               <span class="nav-text" x-text="item.label"></span>
               <template x-if="navBadge(item.id)">
                 <span class="nav-badge" :class="`t-${navBadge(item.id).tone}`" :title="navBadge(item.id).title || ''"
@@ -117,7 +117,7 @@
             </span>
           </template>
         </div>
-        <h1 class="page-title" x-text="currentView.title"></h1>
+        <div class="page-title" x-text="currentView.title"></div>
       </div>
 
       <div class="topbar-right">
@@ -194,7 +194,23 @@
     </template>
 
     <main class="content" :aria-busy="loading">
-      <p class="page-sub" x-text="currentView.sub"></p>
+      <template x-if="revokedNotice">
+        <div class="callout t-critical revoked-callout" role="alert">
+          <span class="i" x-html="icon('userX')"></span>
+          <div><strong>Your access was revoked by an administrator.</strong> This dashboard stopped updating; you are being signed out.</div>
+        </div>
+      </template>
+      <header class="page-hero" :class="`tint-${currentView.tint}`">
+        <div class="hero-text">
+          <div class="hero-kicker">
+            <span class="hero-index mono" x-text="viewIndex"></span>
+            <span x-text="currentView.group"></span>
+          </div>
+          <h1 class="hero-title" x-text="currentView.title"></h1>
+          <p class="hero-sub" x-text="currentView.sub"></p>
+        </div>
+        <div class="hero-icon" aria-hidden="true" x-html="icon(currentView.icon)"></div>
+      </header>
 
       <!-- Loading -->
       <template x-if="loading">
@@ -396,7 +412,7 @@
         <section class="view">
           <div class="toolbar">
             <div class="segmented" role="tablist" aria-label="Filter claims by status">
-              <template x-for="f in [['all','All'],['active','Active'],['pending_approval','Awaiting approval'],['stale','Stale']]" :key="f[0]">
+              <template x-for="f in [['all','All live'],['active','Active'],['pending_approval','Awaiting approval'],['stale','Stale'],['released','Released']]" :key="f[0]">
                 <button role="tab" :aria-selected="claimFilter === f[0]" :class="claimFilter === f[0] && 'on'" @click="claimFilter = f[0]">
                   <span x-text="f[1]"></span><span class="seg-count" x-text="claimCounts[f[0]]"></span>
                 </button>
@@ -408,14 +424,14 @@
             </label>
           </div>
 
-          <template x-if="!claimList.length">
+          <template x-if="!claimList.length && claimFilter !== 'released'">
             <div class="empty">
               <span class="empty-icon" x-html="icon('lock')"></span>
-              <h3>No active claims</h3>
+              <h3>No live claims</h3>
               <p>Agents claim paths here before editing. Use the <code>claim</code> MCP tool or <code>avcs claim</code>.</p>
             </div>
           </template>
-          <template x-if="claimList.length && !claimGroups.length">
+          <template x-if="(claimList.length || claimFilter === 'released') && !claimGroups.length">
             <div class="empty compact"><span class="empty-icon" x-html="icon('search')"></span><p>No claims match this filter.</p>
               <button class="btn sm" @click="claimQuery = ''; claimFilter = 'all'">Clear filters</button></div>
           </template>
@@ -442,6 +458,10 @@
                         <template x-if="c.branch">
                           <span class="chip chip-branch"><span class="i" x-html="icon('branch')"></span><span x-text="c.branch"></span></span>
                         </template>
+                        <template x-if="contestedClaimIds[c.id] && (c.status === 'active' || c.status === 'stale')">
+                          <span class="badge t-serious" :title="`${contestedClaimIds[c.id]} other agent(s) were refused these paths while this claim held them`">
+                            <span class="i" x-html="icon('ban')"></span><span x-text="contestedClaimIds[c.id] > 1 ? `Contested ×${contestedClaimIds[c.id]}` : 'Contested'"></span></span>
+                        </template>
                         <template x-if="c.forced_by"><span class="claim-note" x-text="`forced by ${c.forced_by}`"></span></template>
                         <template x-if="c.approved_by"><span class="claim-note" x-text="`approved by ${c.approved_by}`"></span></template>
                       </div>
@@ -457,12 +477,19 @@
                       <div class="claim-id mono" x-text="c.id"></div>
                     </div>
                     <div class="claim-side">
-                      <div class="lease-box" :class="c.status !== 'active' && 'inactive'">
+                      <template x-if="c.status === 'done' || c.status === 'abandoned'">
+                        <div class="lease-box inactive">
+                          <span class="lease-label" x-text="c.status === 'done' ? 'Released' : 'Abandoned'"></span>
+                          <span class="lease-time plain" x-text="c.endedAt ? ago(c.endedAt) : '—'"></span>
+                          <span class="muted sm end-reason" x-show="c.endReason" x-text="c.endReason"></span>
+                        </div>
+                      </template>
+                      <div class="lease-box" x-show="c.status !== 'done' && c.status !== 'abandoned'" :class="c.status !== 'active' && 'inactive'">
                         <span class="lease-label">Lease</span>
                         <span class="lease-time mono" x-text="lease(c)"></span>
                         <div class="lease-track" x-show="c.status === 'active'"><div class="lease-fill" :class="leasePct(c) < 15 && 'low'" :style="`width:${leasePct(c)}%`"></div></div>
                       </div>
-                      <div class="claim-actions" x-show="canAct(c)">
+                      <div class="claim-actions" x-show="canAct(c) && c.status !== 'done' && c.status !== 'abandoned'">
                         <button class="btn sm primary" x-show="isAdmin && c.status === 'pending_approval'" @click="approve(c)">
                           <span class="i" x-html="icon('check')"></span>Approve</button>
                         <button class="btn sm danger-ghost" @click="release(c)"><span class="i" x-html="icon('unlock')"></span>Release</button>
@@ -548,7 +575,7 @@
           </template>
           <div class="agent-grid">
             <template x-for="a in agentList" :key="a.id">
-              <article class="card agent-card">
+              <article class="card agent-card" :class="a.access.revoked && 'is-revoked'">
                 <div class="agent-head">
                   <span class="avatar lg" :class="`p-${a.presence}`" :style="`--c:${a.color}`" x-text="a.initials"></span>
                   <div class="agent-id">
@@ -558,13 +585,32 @@
                       <template x-if="a.label"><span class="chip chip-branch"><span class="i" x-html="icon('branch')"></span><span x-text="a.label"></span></span></template>
                     </div>
                   </div>
-                  <span class="presence" :class="`p-${a.presence}`" :title="`Last seen ${ago(a.lastSeen)}`" x-text="presenceLabel(a.presence)"></span>
+                  <template x-if="!a.access.revoked">
+                    <span class="presence" :class="`p-${a.presence}`" :title="`Last seen ${ago(a.lastSeen)}`" x-text="presenceLabel(a.presence)"></span>
+                  </template>
+                  <template x-if="a.access.revoked">
+                    <span class="badge t-critical" :title="`${a.access.label} by ${a.access.by} ${ago(a.access.at)}${a.access.reason ? ': ' + a.access.reason : ''}`">
+                      <span class="i" x-html="icon('userX')"></span><span x-text="a.access.label"></span>
+                    </span>
+                  </template>
                 </div>
 
+                <template x-if="a.access.revoked">
+                  <div class="revoked-note">
+                    <span x-text="`${a.access.scope === 'human' ? 'All of ' + a.human + '\'s access' : 'This session'} was revoked by ${a.access.by} ${ago(a.access.at)}`"></span><template x-if="a.access.reason"><span x-text="`: ${a.access.reason}`"></span></template>
+                  </div>
+                </template>
+
                 <div class="agent-stats">
-                  <div><span class="k">Active claims</span><span class="v" x-text="a.active"></span></div>
-                  <div><span class="k">Unread notices</span><span class="v" :class="a.unread && 't-info'" x-text="a.unread"></span></div>
-                  <div><span class="k">Last seen</span><span class="v sm" x-text="ago(a.lastSeen)"></span></div>
+                  <div><span class="k">Claims</span><span class="v" x-text="a.active"></span></div>
+                  <div><span class="k">Unread</span><span class="v" :class="a.unread && 't-info'" x-text="a.unread"></span></div>
+                  <div>
+                    <span class="k">Warnings</span>
+                    <button class="v link-v" :class="a.warnings.worst && `t-${severityMeta(a.warnings.worst).tone}`"
+                            @click="showAgentWarnings(a.id)" :title="a.warnings.total ? 'Show this agent\'s warnings' : 'No warnings'"
+                            x-text="a.warnings.total"></button>
+                  </div>
+                  <div><span class="k">Seen</span><span class="v sm" x-text="ago(a.lastSeen)"></span></div>
                 </div>
 
                 <div class="honesty" title="Share of the files this agent changed that were covered by its claims (ledger accuracy)">
@@ -596,16 +642,274 @@
 
                 <div class="agent-foot">
                   <button class="btn sm ghost" @click="filterClaimsBy(a.human)" x-show="a.files.length">View claims</button>
-                  <template x-if="isAdmin && live">
+                  <template x-if="isAdmin && live && !a.access.revoked">
                     <button class="btn sm" @click="toggleNotice(a.id)"><span class="i" x-html="icon('message')"></span><span x-text="noticeOpen[a.id] ? 'Cancel' : 'Send notice'"></span></button>
+                  </template>
+                  <template x-if="isAdmin && live && !a.access.revoked">
+                    <button class="btn sm danger-ghost" @click="revokeAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('userX')"></span><span>Revoke</span></button>
+                  </template>
+                  <template x-if="isAdmin && live && a.access.scope === 'session'">
+                    <button class="btn sm" @click="restoreAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('userCheck')"></span><span>Restore</span></button>
                   </template>
                 </div>
                 <form class="notice-form" x-show="isAdmin && live && noticeOpen[a.id]" @submit.prevent="sendNotice(a)" x-cloak>
-                  <input type="text" x-model="noticeDrafts[a.id]" placeholder="Message to agent inbox..." required aria-label="Notice message">
+                  <select x-model="noticeKinds[a.id]" aria-label="Notice type" class="notice-kind">
+                    <option value="info">Notice</option>
+                    <option value="warning">Warning</option>
+                  </select>
+                  <input type="text" x-model="noticeDrafts[a.id]" :placeholder="noticeKinds[a.id] === 'warning' ? 'Warning recorded against this agent...' : 'Message to agent inbox...'" required aria-label="Notice message">
                   <button class="btn sm primary" type="submit">Send</button>
                 </form>
               </article>
             </template>
+          </div>
+        </section>
+      </template>
+
+      <!-- ===================== Access management ===================== -->
+      <template x-if="view === 'access'">
+        <section class="view stack">
+          <div class="stats stats-4">
+            <div class="stat">
+              <div class="stat-head"><span class="i" x-html="icon('bot')"></span>Agent sessions</div>
+              <div class="stat-value mono-num" x-text="accessCounts.sessions"></div>
+              <div class="stat-foot">registered in this project</div>
+            </div>
+            <div class="stat">
+              <div class="stat-head"><span class="i" x-html="icon('userCheck')"></span>Allowed</div>
+              <div class="stat-value mono-num" x-text="accessCounts.active"></div>
+              <div class="stat-foot">may claim, verify and declare</div>
+            </div>
+            <div class="stat">
+              <div class="stat-head"><span class="i" x-html="icon('userX')"></span>Revoked sessions</div>
+              <div class="stat-value mono-num" :class="accessCounts.revoked && 't-critical'" x-text="accessCounts.revoked"></div>
+              <div class="stat-foot">refused by the server</div>
+            </div>
+            <div class="stat">
+              <div class="stat-head"><span class="i" x-html="icon('users')"></span>People revoked</div>
+              <div class="stat-value mono-num" :class="accessCounts.peopleRevoked && 't-critical'" x-text="isAdmin ? accessCounts.peopleRevoked : '—'"></div>
+              <div class="stat-foot" x-text="isAdmin ? `of ${accessCounts.people} token holders` : 'visible to admins'"></div>
+            </div>
+          </div>
+
+          <div class="callout t-info">
+            <span class="i" x-html="icon('info')"></span>
+            <div>
+              <strong>Two levels of revocation, both enforced by the server</strong>
+              Revoking an <em>agent session</em> refuses its <code>X-Agent-Id</code> on every agent call and blocks re-registering the same tool and label.
+              Revoking a <em>person</em> disables their token everywhere: dashboard, CLI, MCP and CI, and closes their open dashboard tabs.
+              Either way, the revoked agents' live claims are abandoned so teammates are not blocked.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><h2><span class="i head-i" x-html="icon('bot')"></span>Agent sessions</h2>
+                <p class="card-sub">One row per tool session (human + tool + label) in this project.</p></div>
+              <span class="count" x-text="agentList.length"></span>
+            </div>
+            <template x-if="!agentList.length">
+              <div class="card-body"><div class="empty slim"><span class="empty-icon" x-html="icon('bot')"></span><h3>No agent sessions yet</h3><p>Sessions appear when a tool first calls the ledger.</p></div></div>
+            </template>
+            <template x-if="agentList.length">
+              <div class="table-wrap">
+                <table class="table access-table">
+                  <thead><tr><th>Agent</th><th>Session</th><th>Last seen</th><th class="num">Claims</th><th class="num">Warnings</th><th>Access</th><th class="actions-col"><span class="sr-only">Actions</span></th></tr></thead>
+                  <tbody>
+                    <template x-for="a in agentList" :key="a.id">
+                      <tr :class="a.access.revoked && 'row-revoked'">
+                        <td>
+                          <div class="who">
+                            <span class="avatar sm" :class="`p-${a.presence}`" :style="`--c:${a.color}`" x-text="a.initials"></span>
+                            <div><div class="who-name" x-text="a.human"></div><div class="who-sub mono" x-text="a.id"></div></div>
+                          </div>
+                        </td>
+                        <td><span class="chip mono" x-text="a.tool"></span><template x-if="a.label"><span class="chip chip-branch"><span class="i" x-html="icon('branch')"></span><span x-text="a.label"></span></span></template></td>
+                        <td class="muted sm" x-text="ago(a.lastSeen)"></td>
+                        <td class="num mono-num" x-text="a.claims.length"></td>
+                        <td class="num"><button class="link-v mono-num" :class="a.warnings.worst && `t-${severityMeta(a.warnings.worst).tone}`" @click="showAgentWarnings(a.id)" x-text="a.warnings.total"></button></td>
+                        <td>
+                          <span class="badge" :class="`t-${a.access.tone}`"><span class="i" x-html="icon(a.access.revoked ? 'userX' : 'checkCircle')"></span><span x-text="a.access.label"></span></span>
+                          <template x-if="a.access.revoked">
+                            <div class="access-why sm muted" x-text="`by ${a.access.by} ${ago(a.access.at)}${a.access.reason ? ' · ' + a.access.reason : ''}`"></div>
+                          </template>
+                        </td>
+                        <td class="actions-col">
+                          <template x-if="isAdmin && live && !a.access.revoked">
+                            <button class="btn sm danger-ghost" @click="revokeAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('userX')"></span>Revoke</button>
+                          </template>
+                          <template x-if="isAdmin && live && a.access.scope === 'session'">
+                            <button class="btn sm" @click="restoreAgent(a)" :disabled="accessBusy"><span class="i" x-html="icon('userCheck')"></span>Restore</button>
+                          </template>
+                          <template x-if="isAdmin && live && a.access.scope === 'human'">
+                            <span class="muted sm">Restore the person below</span>
+                          </template>
+                        </td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+
+          <template x-if="isAdmin">
+            <div class="card">
+              <div class="card-head">
+                <div><h2><span class="i head-i" x-html="icon('users')"></span>People &amp; tokens</h2>
+                  <p class="card-sub">Every human with a personal token on this server, across all projects.</p></div>
+                <button class="btn sm ghost" @click="loadHumans()"><span class="i" x-html="icon('refresh')"></span>Refresh</button>
+              </div>
+              <template x-if="!humansLoaded"><div class="card-body"><p class="muted sm"><span class="spinner"></span> Loading people...</p></div></template>
+              <template x-if="humansLoaded && humansError"><div class="card-body"><p class="error-text" x-text="humansError"></p></div></template>
+              <template x-if="humansLoaded && !humansError">
+                <div class="table-wrap">
+                  <table class="table access-table">
+                    <thead><tr><th>Person</th><th>Role</th><th class="num">Sessions here</th><th class="num">All sessions</th><th>Access</th><th class="actions-col"><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody>
+                      <template x-for="h in humans" :key="h.id">
+                        <tr :class="h.revoked && 'row-revoked'">
+                          <td><div class="who"><span class="avatar sm" style="--c: var(--text-3)" x-text="initials(h.name)"></span><div><div class="who-name" x-text="h.name"></div><div class="who-sub" x-text="`since ${(h.created_at || '').slice(0, 10)}`"></div></div></div></td>
+                          <td><span class="badge" :class="h.is_admin ? 't-info' : 't-neutral'" x-text="h.is_admin ? 'Admin' : 'Member'"></span></td>
+                          <td class="num mono-num" x-text="humanSessions(h)"></td>
+                          <td class="num mono-num" x-text="(h.agents || []).length"></td>
+                          <td>
+                            <span class="badge" :class="h.revoked ? 't-critical' : 't-good'"><span class="i" x-html="icon(h.revoked ? 'userX' : 'checkCircle')"></span><span x-text="h.revoked ? 'Revoked' : 'Active'"></span></span>
+                            <template x-if="h.revoked"><div class="access-why sm muted" x-text="`by ${h.revoked_by} ${ago(h.revoked_at)}${h.revoked_reason ? ' · ' + h.revoked_reason : ''}`"></div></template>
+                          </td>
+                          <td class="actions-col">
+                            <template x-if="live && !h.revoked && h.name !== me">
+                              <button class="btn sm danger-ghost" @click="revokeHuman(h)" :disabled="accessBusy"><span class="i" x-html="icon('userX')"></span>Revoke</button>
+                            </template>
+                            <template x-if="live && h.name === me"><span class="muted sm">You</span></template>
+                            <template x-if="live && h.revoked">
+                              <button class="btn sm" @click="restoreHuman(h)" :disabled="accessBusy"><span class="i" x-html="icon('userCheck')"></span>Restore</button>
+                            </template>
+                          </td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+              <div class="card-foot"><span class="muted sm">Server operators can also run <code>avcs-admin revoke-human NAME</code> and <code>avcs-admin restore-human NAME</code>.</span></div>
+            </div>
+          </template>
+          <template x-if="!isAdmin">
+            <p class="muted sm">Only administrators can revoke or restore access.</p>
+          </template>
+        </section>
+      </template>
+
+      <!-- ===================== Agent warnings ===================== -->
+      <template x-if="view === 'warnings'">
+        <section class="view stack">
+          <div class="sev-tiles">
+            <template x-for="s in severityOrder" :key="s">
+              <button class="sev-tile" :class="[`t-${severityMeta(s).tone}`, warnSeverity === s && 'on']" @click="warnSeverity = warnSeverity === s ? 'all' : s"
+                      :aria-pressed="warnSeverity === s">
+                <span class="tone-icon" :class="`t-${severityMeta(s).tone}`" x-html="icon(severityMeta(s).icon)"></span>
+                <span class="sev-label" x-text="severityMeta(s).label"></span>
+                <span class="sev-count mono-num" x-text="warningCounts[s]"></span>
+              </button>
+            </template>
+          </div>
+
+          <div class="grid">
+            <div class="card span-8">
+              <div class="card-head">
+                <div><h2><span class="i head-i" x-html="icon('flag')"></span>Warnings</h2>
+                  <p class="card-sub" x-text="`${warningsFiltered.length} of ${warningCounts.all} shown${live ? '' : ' · as of the replay position'}`"></p></div>
+                <div class="toolbar compact">
+                  <select class="select" x-model="warnAgent" aria-label="Filter by agent">
+                    <option value="all">All agents</option>
+                    <template x-for="r in warningsByAgent" :key="r.id">
+                      <option :value="r.id" x-text="agentName(r.id)"></option>
+                    </template>
+                  </select>
+                  <label class="search sm-search"><span class="i" x-html="icon('search')"></span>
+                    <input type="search" x-model="warnQuery" placeholder="Rule, file or branch" aria-label="Search warnings"></label>
+                </div>
+              </div>
+              <template x-if="!warningCounts.all">
+                <div class="card-body"><div class="empty slim">
+                  <span class="empty-icon t-good" x-html="icon('checkCircle')"></span>
+                  <h3>No coordination warnings</h3>
+                  <p>Warnings appear when an agent attempts a conflicting claim, edits without or outside a claim, edits a protected path, lets a lease expire, receives an admin warning or has its access revoked.</p>
+                </div></div>
+              </template>
+              <template x-if="warningCounts.all && !warningsFiltered.length">
+                <div class="card-body"><div class="empty slim"><span class="empty-icon" x-html="icon('filter')"></span><h3>No warnings match these filters</h3>
+                  <button class="btn sm" @click="warnSeverity = 'all'; warnAgent = 'all'; warnQuery = ''">Clear filters</button></div></div>
+              </template>
+              <ul class="warn-list" x-show="warningsFiltered.length">
+                <template x-for="w in warningsFiltered" :key="w.key">
+                  <li class="warn-row" :class="`sev-${w.severity}`">
+                    <span class="badge sev-badge" :class="`t-${severityMeta(w.severity).tone}`"><span class="i" x-html="icon(severityMeta(w.severity).icon)"></span><span x-text="severityMeta(w.severity).label"></span></span>
+                    <div class="warn-main">
+                      <div class="warn-top">
+                        <template x-if="w.agentId && agentById(w.agentId)">
+                          <span class="who inline"><span class="avatar xs" :style="`--c:${agentById(w.agentId).color}`" x-text="agentById(w.agentId).initials"></span><span class="who-name" x-text="agentName(w.agentId)"></span></span>
+                        </template>
+                        <template x-if="!w.agentId"><span class="muted sm" x-text="w.branch ? `branch ${w.branch} (no claimant)` : 'unattributed'"></span></template>
+                        <span class="warn-rule" x-text="w.rule"></span>
+                        <template x-if="w.restored"><span class="badge t-good" x-text="`Restored by ${w.restored.by} ${ago(w.restored.ts)}`"></span></template>
+                      </div>
+                      <p class="warn-reason" x-text="w.reason"></p>
+                      <template x-if="w.files.length">
+                        <div class="path-list">
+                          <template x-for="f in w.files.slice(0, 6)" :key="f"><span class="path"><span class="i" x-html="icon('file')"></span><span class="mono" x-text="f"></span></span></template>
+                          <template x-if="w.files.length > 6"><span class="muted sm" x-text="`+${w.files.length - 6} more`"></span></template>
+                        </div>
+                      </template>
+                    </div>
+                    <div class="warn-meta">
+                      <span class="mono sm" :title="w.ts" x-text="time(w.ts)"></span>
+                      <span class="muted sm" x-text="`#${w.seq} · ${w.type}`"></span>
+                      <button class="link-btn sm" @click="replayTo(w.seq)">Replay to here</button>
+                    </div>
+                  </li>
+                </template>
+              </ul>
+            </div>
+
+            <div class="span-4 stack">
+              <div class="card">
+                <div class="card-head"><h2>By agent</h2><span class="count" x-text="warningsByAgent.length"></span></div>
+                <div class="card-body">
+                  <template x-if="!warningsByAgent.length"><p class="muted sm">No agent has a warning.</p></template>
+                  <ul class="by-agent">
+                    <template x-for="r in warningsByAgent" :key="r.id">
+                      <li>
+                        <button class="by-agent-row" :class="warnAgent === r.id && 'on'" @click="warnAgent = warnAgent === r.id ? 'all' : r.id">
+                          <template x-if="agentById(r.id)"><span class="avatar xs" :style="`--c:${agentById(r.id).color}`" x-text="agentById(r.id).initials"></span></template>
+                          <template x-if="!agentById(r.id)"><span class="avatar xs" style="--c: var(--text-3)">?</span></template>
+                          <span class="by-agent-name" x-text="agentName(r.id)"></span>
+                          <span class="by-agent-total mono-num" x-text="r.total"></span>
+                          <span class="sev-bar" aria-hidden="true">
+                            <template x-for="s in severityOrder" :key="s">
+                              <span class="sev-seg" :class="`t-${severityMeta(s).tone}`" :style="`flex-grow:${r[s]}`" x-show="r[s]" :title="`${r[s]} ${severityMeta(s).label}`"></span>
+                            </template>
+                          </span>
+                        </button>
+                      </li>
+                    </template>
+                  </ul>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h2>What is tracked</h2></div>
+                <div class="card-body">
+                  <ul class="rule-list sm">
+                    <li><span class="badge t-critical">Critical</span>Edited a path held by another agent, or a protected path without approval; access revoked</li>
+                    <li><span class="badge t-serious">High</span>Conflicting claim refused; push blocked for edits without a claim; most changes outside its claim</li>
+                    <li><span class="badge t-warning">Medium</span>Shared claim over an exclusive hold; edits without a claim; admin warning</li>
+                    <li><span class="badge t-neutral">Low</span>Lease expired; edited under an expired lease; exclusive claim over shared dependents</li>
+                  </ul>
+                  <p class="muted sm rule-note">Every row is a ledger event. Warnings follow the replay position.</p>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </template>
@@ -792,108 +1096,210 @@
         </section>
       </template>
 
+      <!-- ===================== Interface contracts ===================== -->
+      <template x-if="view === 'contracts'">
+        <section class="view stack">
+          <div class="stats stats-4">
+            <div class="stat"><div class="stat-head"><span class="i" x-html="icon('code')"></span>Contracts</div>
+              <div class="stat-value mono-num" x-text="contractCounts.all"></div><div class="stat-foot">declared in this project</div></div>
+            <div class="stat"><div class="stat-head"><span class="i" x-html="icon('clock')"></span>Proposed</div>
+              <div class="stat-value mono-num" x-text="contractCounts.proposed"></div><div class="stat-foot">not committed yet</div></div>
+            <div class="stat"><div class="stat-head"><span class="i" x-html="icon('commit')"></span>Committed</div>
+              <div class="stat-value mono-num" x-text="contractCounts.committed"></div><div class="stat-foot">pushed on a branch</div></div>
+            <div class="stat"><div class="stat-head"><span class="i" x-html="icon('merge')"></span>Merged</div>
+              <div class="stat-value mono-num" x-text="contractCounts.merged"></div><div class="stat-foot">landed on the default branch</div></div>
+          </div>
+
+          <template x-if="!contractList.length">
+            <div class="empty">
+              <span class="empty-icon" x-html="icon('code')"></span>
+              <h3>No interface contracts declared</h3>
+              <p>Before changing a signature, route or schema, an agent declares it with the MCP tool <code>declare_interface_change</code> or <code>avcs declare module.func --kind signature --before ... --after ...</code>. Agents holding affected files are notified.</p>
+            </div>
+          </template>
+
+          <template x-if="contractList.length">
+            <div class="card">
+              <div class="card-head">
+                <h2><span class="i head-i" x-html="icon('code')"></span>Declared changes</h2>
+                <div class="segmented" role="tablist" aria-label="Contract status">
+                  <template x-for="f in ['all', 'proposed', 'committed', 'merged']" :key="f">
+                    <button :class="contractFilter === f && 'on'" @click="contractFilter = f" role="tab" :aria-selected="contractFilter === f">
+                      <span x-text="f[0].toUpperCase() + f.slice(1)"></span><span class="seg-count" x-text="contractCounts[f]"></span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+              <ul class="contract-rows">
+                <template x-for="k in contractsFiltered" :key="k.id">
+                  <li class="contract-row">
+                    <div class="contract-main">
+                      <div class="contract-title">
+                        <span class="chip mono" x-text="k.kind"></span>
+                        <span class="mono contract-target" x-text="k.target"></span>
+                        <template x-if="k.new_symbol"><span class="muted sm mono" x-text="`→ ${k.new_symbol}`"></span></template>
+                      </div>
+                      <div class="contract-meta">
+                        <template x-if="contractAuthor(k)">
+                          <span class="who inline"><span class="avatar xs" :style="`--c:${contractAuthor(k).color}`" x-text="contractAuthor(k).initials"></span><span x-text="`${contractAuthor(k).human} · ${contractAuthor(k).tool}`"></span></span>
+                        </template>
+                        <template x-if="k.branch"><span class="chip chip-branch"><span class="i" x-html="icon('branch')"></span><span x-text="k.branch"></span></span></template>
+                        <span class="muted mono sm" x-text="k.id"></span>
+                      </div>
+                      <div class="diff compact" x-show="k.before || k.after">
+                        <div class="diff-line del mono" x-show="k.before"><span class="diff-sign">−</span><span x-text="k.before"></span></div>
+                        <div class="diff-line add mono" x-show="k.after"><span class="diff-sign">+</span><span x-text="k.after"></span></div>
+                      </div>
+                    </div>
+                    <div class="contract-side">
+                      <ol class="stepper sm" aria-label="Contract status">
+                        <template x-for="(s, i) in ['proposed', 'committed', 'merged']" :key="s">
+                          <li :class="contractStage(k) >= i && 'done'"><span class="step-dot"></span><span x-text="s"></span></li>
+                        </template>
+                      </ol>
+                      <span class="badge" :class="`t-${impactOf(k).tone}`" :title="impactOf(k).error || ''">
+                        <span class="i" x-html="icon('target')"></span><span x-text="impactOf(k).label"></span>
+                      </span>
+                      <button class="btn sm" @click="openBlast(k.id)">Blast radius<span class="i" x-html="icon('chevronRight')"></span></button>
+                    </div>
+                  </li>
+                </template>
+              </ul>
+            </div>
+          </template>
+        </section>
+      </template>
+
       <!-- ===================== Blast radius ===================== -->
       <template x-if="view === 'blast'">
-        <section class="view">
+        <section class="view stack">
           <template x-if="!contractList.length">
             <div class="empty">
               <span class="empty-icon" x-html="icon('target')"></span>
-              <h3>No interface contracts declared</h3>
-              <p>When an agent calls <code>declare_interface_change</code>, the files and agents it likely affects appear here.</p>
+              <h3>No interface change to analyse</h3>
+              <p>Blast radius is computed for each declared interface contract: which files reference the changed target, and which agents hold claims on them. Declare one with <code>declare_interface_change</code> (MCP) or <code>avcs declare</code>.</p>
+              <button class="btn sm" @click="go('contracts')">Open interface contracts</button>
             </div>
           </template>
-          <template x-if="contractList.length">
-            <div class="grid">
-              <div class="card span-4">
-                <div class="card-head"><h2>Contracts</h2><span class="count" x-text="contractList.length"></span></div>
-                <div class="card-body flush">
-                  <ul class="contract-list">
-                    <template x-for="k in contractList" :key="k.id">
-                      <li>
-                        <button class="contract-item" :class="activeContract && activeContract.id === k.id && 'on'" @click="selectContract(k.id)">
-                          <span class="chip mono" x-text="k.kind"></span>
-                          <span class="contract-target mono" x-text="k.target"></span>
-                          <span class="contract-sub">
-                            <span x-text="k.status || 'proposed'"></span>
-                            <span x-text="k.blast ? `· ${plural(k.blast.files.length, 'file')}` : '· computing'"></span>
-                          </span>
-                        </button>
-                      </li>
+
+          <template x-if="contractList.length && activeContract">
+            <div class="stack">
+              <div class="card">
+                <div class="card-head blast-head">
+                  <div class="blast-pick">
+                    <label class="mini-label" for="contract-pick">Contract</label>
+                    <select id="contract-pick" class="select" :value="activeContract.id" @change="selectContract($event.target.value)">
+                      <template x-for="k in contractList" :key="k.id">
+                        <option :value="k.id" :selected="k.id === activeContract.id" x-text="`${k.kind}: ${k.target} (${k.status || 'proposed'})`"></option>
+                      </template>
+                    </select>
+                  </div>
+                  <ol class="stepper" aria-label="Contract status">
+                    <template x-for="(s, i) in ['proposed', 'committed', 'merged']" :key="s">
+                      <li :class="contractStage(activeContract) >= i && 'done'"><span class="step-dot"></span><span x-text="s"></span></li>
                     </template>
-                  </ul>
+                  </ol>
+                </div>
+                <div class="card-body">
+                  <p class="card-sub" x-show="contractAuthor(activeContract)" x-text="contractAuthor(activeContract) ? `Declared by ${contractAuthor(activeContract).human} (${contractAuthor(activeContract).tool})${activeContract.branch ? ' on ' + activeContract.branch : ''}` : ''"></p>
+                  <div class="diff" x-show="activeContract.before || activeContract.after">
+                    <div class="diff-line del mono" x-show="activeContract.before"><span class="diff-sign">−</span><span x-text="activeContract.before"></span></div>
+                    <div class="diff-line add mono" x-show="activeContract.after"><span class="diff-sign">+</span><span x-text="activeContract.after"></span></div>
+                  </div>
                 </div>
               </div>
 
-              <div class="span-8 stack">
-                <div class="card" x-show="activeContract">
-                  <div class="card-head">
-                    <div>
-                      <div class="contract-title"><span class="chip mono" x-text="activeContract && activeContract.kind"></span><h2 class="mono" x-text="activeContract && activeContract.target"></h2></div>
-                      <p class="card-sub" x-show="contractAuthor(activeContract)" x-text="contractAuthor(activeContract) ? `Declared by ${contractAuthor(activeContract).human} (${contractAuthor(activeContract).tool})${activeContract.branch ? ' on ' + activeContract.branch : ''}` : ''"></p>
-                    </div>
-                    <ol class="stepper" aria-label="Contract status">
-                      <template x-for="(s, i) in ['proposed', 'committed', 'merged']" :key="s">
-                        <li :class="contractStage(activeContract) >= i && 'done'"><span class="step-dot"></span><span x-text="s"></span></li>
-                      </template>
-                    </ol>
-                  </div>
-                  <div class="card-body">
-                    <div class="diff" x-show="activeContract && (activeContract.before || activeContract.after)">
-                      <div class="diff-line del mono" x-show="activeContract && activeContract.before"><span class="diff-sign">−</span><span x-text="activeContract && activeContract.before"></span></div>
-                      <div class="diff-line add mono" x-show="activeContract && activeContract.after"><span class="diff-sign">+</span><span x-text="activeContract && activeContract.after"></span></div>
-                    </div>
-                    <template x-if="activeContract && !activeContract.blast">
-                      <p class="muted sm"><span class="spinner"></span> Computing likely impact...</p>
-                    </template>
-                    <template x-if="activeContract && activeContract.blast && activeContract.blast.error">
-                      <p class="error-text" x-text="activeContract.blast.error"></p>
-                    </template>
-                    <template x-if="activeContract && activeContract.blast">
-                      <div class="impact">
-                        <div><span class="k">Files likely affected</span><span class="v" x-text="activeContract.blast.files.length"></span></div>
-                        <div><span class="k">Agents with claims</span><span class="v" x-text="activeContract.blast.agents.length"></span></div>
-                        <div><span class="k">Unclaimed files</span><span class="v" x-text="(activeContract.blast.unclaimed_files || []).length"></span></div>
-                        <div><span class="k">Method</span><span class="v sm mono" x-text="activeContract.blast.method || '—'"></span></div>
-                      </div>
-                    </template>
-                  </div>
-                </div>
+              <!-- analysis states: pending / unavailable / no references / results -->
+              <template x-if="impactOf(activeContract).state === 'pending'">
+                <div class="callout t-info"><span class="spinner"></span><div><strong>Analysis pending</strong>The server computes blast radius in the background once the repository mirror has the contract's branch or the default branch.</div></div>
+              </template>
+              <template x-if="impactOf(activeContract).state === 'error'">
+                <div class="callout t-warning"><span class="i" x-html="icon('alert')"></span><div><strong>Analysis unavailable</strong><span x-text="impactOf(activeContract).error"></span>. No impact is shown rather than a guess. An admin can retry with <em>Sync mirror</em> in Administration.</div></div>
+              </template>
+              <template x-if="impactOf(activeContract).state === 'empty'">
+                <div class="callout t-good"><span class="i" x-html="icon('checkCircle')"></span><div><strong>No references found</strong>No file in <span class="mono" x-text="impactOf(activeContract).ref || 'the mirror'"></span> references this target (<span x-text="methodLabel(impactOf(activeContract).method)"></span>).</div></div>
+              </template>
 
-                <div class="card graph-card">
-                  <div class="card-head">
-                    <h2>Impact graph</h2>
-                    <div class="graph-tools">
-                      <button class="icon-btn sm" @click="graphZoom(1.2)" title="Zoom in" aria-label="Zoom in"><span class="i" x-html="icon('plus')"></span></button>
-                      <button class="icon-btn sm" @click="graphZoom(1 / 1.2)" title="Zoom out" aria-label="Zoom out"><span class="i" x-html="icon('minus')"></span></button>
-                      <button class="icon-btn sm" @click="graphFit()" title="Fit to view" aria-label="Fit graph"><span class="i" x-html="icon('fit')"></span></button>
-                    </div>
+              <template x-if="impactOf(activeContract).state === 'ok'">
+                <div class="stack">
+                  <div class="stats stats-4">
+                    <div class="stat"><div class="stat-head"><span class="i" x-html="icon('file')"></span>Direct impact</div>
+                      <div class="stat-value mono-num" x-text="impactOf(activeContract).direct.length"></div><div class="stat-foot">files that reference the target</div></div>
+                    <div class="stat"><div class="stat-head"><span class="i" x-html="icon('users')"></span>Downstream agents</div>
+                      <div class="stat-value mono-num" :class="impactOf(activeContract).downstream.length && 't-serious'" x-text="impactOf(activeContract).downstream.length"></div><div class="stat-foot">hold claims on those files</div></div>
+                    <div class="stat"><div class="stat-head"><span class="i" x-html="icon('unlock')"></span>Unclaimed files</div>
+                      <div class="stat-value mono-num" x-text="impactOf(activeContract).unclaimed.length"></div><div class="stat-foot">referenced, nobody editing</div></div>
+                    <div class="stat"><div class="stat-head"><span class="i" x-html="icon('search')"></span>Method</div>
+                      <div class="stat-value sm-value" x-text="methodLabel(impactOf(activeContract).method)"></div><div class="stat-foot mono" x-text="impactOf(activeContract).ref || ''"></div></div>
                   </div>
-                  <div class="graph-area">
-                    <div id="blast-graph"></div>
-                    <div class="graph-empty" x-show="!activeContract || !activeContract.blast">
-                      <span class="muted sm" x-text="activeContract ? 'Computing likely impact...' : 'Select a contract'"></span>
-                    </div>
-                    <div class="node-detail" x-show="selectedNode" x-cloak x-transition.opacity>
-                      <template x-if="selectedNode">
-                        <div>
-                          <div class="node-kind" x-text="selectedNode.kind"></div>
-                          <div class="node-title mono" x-text="selectedNode.title"></div>
-                          <template x-for="(l, i) in selectedNode.lines" :key="i"><div class="node-line mono" x-text="l"></div></template>
+
+                  <div class="grid">
+                    <div class="card graph-card span-8">
+                      <div class="card-head">
+                        <h2>Impact graph</h2>
+                        <div class="graph-tools">
+                          <button class="icon-btn sm" @click="graphZoom(1.2)" title="Zoom in" aria-label="Zoom in"><span class="i" x-html="icon('plus')"></span></button>
+                          <button class="icon-btn sm" @click="graphZoom(1 / 1.2)" title="Zoom out" aria-label="Zoom out"><span class="i" x-html="icon('minus')"></span></button>
+                          <button class="icon-btn sm" @click="graphFit()" title="Fit to view" aria-label="Fit graph"><span class="i" x-html="icon('fit')"></span></button>
                         </div>
-                      </template>
+                      </div>
+                      <div class="graph-area">
+                        <div id="blast-graph"></div>
+                        <div class="node-detail" x-show="selectedNode" x-cloak x-transition.opacity>
+                          <template x-if="selectedNode">
+                            <div>
+                              <div class="node-kind" x-text="selectedNode.kind"></div>
+                              <div class="node-title mono" x-text="selectedNode.title"></div>
+                              <template x-for="(l, i) in selectedNode.lines" :key="i"><div class="node-line mono" x-text="l"></div></template>
+                            </div>
+                          </template>
+                        </div>
+                      </div>
+                      <div class="card-foot">
+                        <div class="graph-legend">
+                          <span><span class="gl gl-contract"></span>changed interface</span>
+                          <span><span class="gl gl-file"></span>direct: claimed file</span>
+                          <span><span class="gl gl-unclaimed"></span>direct: unclaimed file</span>
+                          <span><span class="gl gl-agent"></span><span class="gl-dash"></span>downstream agent</span>
+                        </div>
+                        <span class="muted sm">Hover to trace, click for details, drag to pan.</span>
+                      </div>
+                    </div>
+
+                    <div class="span-4 stack">
+                      <div class="card">
+                        <div class="card-head"><div><h2>Direct impact</h2><p class="card-sub">Files referencing the target</p></div><span class="count" x-text="impactOf(activeContract).direct.length"></span></div>
+                        <ul class="impact-list">
+                          <template x-for="d in impactOf(activeContract).direct" :key="d.file">
+                            <li>
+                              <span class="path"><span class="i" x-html="icon('file')"></span><span class="mono" x-text="d.file"></span></span>
+                              <span class="impact-holders">
+                                <template x-if="!d.holders.length"><span class="muted sm">unclaimed</span></template>
+                                <template x-for="h in d.holders" :key="h.agent_id"><span class="avatar xs" :style="`--c:${color(h.agent_id)}`" :title="`${h.human} (${h.tool}) holds a claim`" x-text="initials(h.human)"></span></template>
+                              </span>
+                            </li>
+                          </template>
+                        </ul>
+                      </div>
+                      <div class="card">
+                        <div class="card-head"><div><h2>Downstream</h2><p class="card-sub">Agents whose claims cover those files (notified)</p></div><span class="count" x-text="impactOf(activeContract).downstream.length"></span></div>
+                        <div class="card-body">
+                          <template x-if="!impactOf(activeContract).downstream.length"><p class="muted sm">No agent holds a claim on the referencing files.</p></template>
+                          <ul class="impact-list plain">
+                            <template x-for="a in impactOf(activeContract).downstream" :key="a.agent_id">
+                              <li>
+                                <span class="who inline"><span class="avatar xs" :style="`--c:${color(a.agent_id)}`" x-text="initials(a.human)"></span><span x-text="`${a.human} · ${a.tool}`"></span></span>
+                                <span class="muted sm" x-text="plural(a.files.length, 'file')"></span>
+                              </li>
+                            </template>
+                          </ul>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <div class="card-foot">
-                    <div class="graph-legend">
-                      <span><span class="gl gl-contract"></span>contract</span>
-                      <span><span class="gl gl-file"></span>claimed file</span>
-                      <span><span class="gl gl-unclaimed"></span>unclaimed file</span>
-                      <span><span class="gl gl-agent"></span>agent holding a claim (notified unless author)</span>
-                    </div>
-                    <span class="muted sm">Likely impact from Python <code>ast</code> &amp; <code>git grep</code>. Hover to trace, click for details, drag to pan.</span>
-                  </div>
+                  <p class="muted sm honesty-note"><span class="i" x-html="icon('info')"></span>Likely impact, not a guarantee: references come from name matching (Python <code>ast</code> and <code>git grep</code>) at one revision. Transitive dependencies and function-level call graphs are not computed.</p>
                 </div>
-              </div>
+              </template>
             </div>
           </template>
         </section>
@@ -1244,6 +1650,12 @@
           <ul class="modal-items">
             <template x-for="(it, i) in (modal?.items || [])" :key="i"><li x-text="it"></li></template>
           </ul>
+          <template x-if="modal?.reasonField">
+            <label class="field">
+              <span>Reason <span class="muted">(optional, shown on the dashboard and in the event log)</span></span>
+              <textarea rows="2" maxlength="500" :value="modal?.reason || ''" @input="modal && (modal.reason = $event.target.value)" placeholder="e.g. session token leaked; left the project"></textarea>
+            </label>
+          </template>
           <template x-if="modal?.requireText">
             <label class="field">
               <span>Type <code x-text="modal?.requireText"></code> to confirm</span>

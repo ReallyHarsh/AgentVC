@@ -9,7 +9,7 @@ const ONLINE_MS = 5 * 60 * 1000;
 const IDLE_MS = 60 * 60 * 1000;
 const ACTIVITY_BUCKETS = 36;
 
-const STREAM_TYPES = ["agent.session", "claim.created", "claim.contested", "claim.renewed", "claim.stale",
+const STREAM_TYPES = ["agent.session", "agent.revoked", "agent.restored", "human.revoked", "human.restored", "claim.created", "claim.contested", "claim.renewed", "claim.stale",
   "claim.released", "claim.abandoned", "claim.forced", "claim.approval_requested", "claim.approved",
   "contract.declared", "contract.affected", "contract.committed", "contract.merged", "notice.created",
   "notice.read", "verify.passed", "verify.failed", "drift.detected", "forecast.updated",
@@ -70,6 +70,11 @@ const ICON_PATHS = {
   terminal: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/>',
   filter: '<path d="M4 5.5h16l-6.2 7.3v5.2l-3.6 1.8v-7z"/>',
   hourglass: '<path d="M6.5 3.5h11M6.5 20.5h11M7.5 3.5c0 5 9 5 9 8.5s-9 3.5-9 8.5M16.5 3.5c0 5-9 5-9 8.5s9 3.5 9 8.5"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5M14 9l2 2"/>',
+  userX: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0M16.5 9.5l4 4M20.5 9.5l-4 4"/>',
+  userCheck: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0M16 11.5l2 2 3.5-4"/>',
+  flag: '<path d="M5 21V4.5M5 4.5h11.5l-2 4 2 4H5"/>',
+  code: '<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/>',
 };
 
 function icon(name) {
@@ -77,29 +82,36 @@ function icon(name) {
 }
 
 // ---- view metadata ----
+// `tint` is the section's identity color (decorative only; status colors are never reused).
 const VIEWS = [
-  { id: "overview", label: "Overview", icon: "grid", group: "Workspace",
+  { id: "overview", label: "Overview", icon: "grid", group: "Workspace", tint: "yellow",
     title: "Overview", sub: "Live state of the coordination ledger" },
-  { id: "claims", label: "Claims", icon: "lock", group: "Workspace",
+  { id: "agents", label: "Agents", icon: "bot", group: "Workspace", tint: "blue",
+    title: "Agent management", sub: "Connected tool sessions, what they hold and how honest their claims are" },
+  { id: "access", label: "Access", icon: "key", group: "Workspace", tint: "lavender",
+    title: "Access management", sub: "Who may act on this ledger: revoke or restore agent sessions and people" },
+  { id: "claims", label: "Claims", icon: "lock", group: "Coordination", tint: "mint",
     title: "Claim board", sub: "Who is editing which paths, on which branch" },
-  { id: "conflicts", label: "Conflicts", icon: "alert", group: "Workspace",
-    title: "Conflict & violation feed", sub: "Prevented collisions, blocked pushes and undeclared edits" },
-  { id: "agents", label: "Agents", icon: "bot", group: "Workspace",
-    title: "Agents", sub: "Connected tool sessions and what they hold" },
-  { id: "repository", label: "Repository", icon: "folder", group: "Analysis",
+  { id: "conflicts", label: "Conflicts", icon: "alert", group: "Coordination", tint: "coral",
+    title: "Conflict feed", sub: "Prevented collisions, blocked pushes and undeclared edits" },
+  { id: "warnings", label: "Agent warnings", icon: "flag", group: "Coordination", tint: "orange",
+    title: "Agent warnings", sub: "Coordination rule breaks per agent, derived from ledger events" },
+  { id: "repository", label: "Repository heatmap", icon: "folder", group: "Analysis", tint: "cyan",
     title: "Repository heatmap", sub: "Claim activity per path, from the event log" },
-  { id: "forecast", label: "Merge forecast", icon: "merge", group: "Analysis",
+  { id: "contracts", label: "Interface contracts", icon: "code", group: "Analysis", tint: "tan",
+    title: "Interface contracts", sub: "Declared signature, schema and route changes and their status" },
+  { id: "blast", label: "Blast radius", icon: "target", group: "Analysis", tint: "pink",
+    title: "Blast radius", sub: "Files and agents likely affected by a declared interface change" },
+  { id: "forecast", label: "Merge forecast", icon: "merge", group: "Analysis", tint: "acid",
     title: "Merge forecast", sub: "Predicted merge risk between active branches (git merge-tree)" },
-  { id: "blast", label: "Blast radius", icon: "target", group: "Analysis",
-    title: "Blast radius", sub: "Files and agents likely affected by declared interface changes" },
-  { id: "activity", label: "Inbox & decisions", icon: "inbox", group: "Activity",
-    title: "Inbox & decisions", sub: "Notices delivered to agents and the shared decision log" },
-  { id: "events", label: "Event history", icon: "history", group: "Activity",
+  { id: "activity", label: "Decisions & inbox", icon: "inbox", group: "Activity", tint: "magenta",
+    title: "Decision log & inbox", sub: "The shared decision log and notices delivered to agents" },
+  { id: "events", label: "History & replay", icon: "history", group: "Activity", tint: "rose",
     title: "Event history", sub: "Every ledger event, searchable, with time-travel replay" },
-  { id: "connect", label: "Connect session", icon: "plug", group: "Tools",
+  { id: "connect", label: "Connect session", icon: "plug", group: "Tools", tint: "cyan",
     title: "Connect agent session", sub: "Register a browser session or connect another machine" },
-  { id: "admin", label: "Admin", icon: "shield", group: "Tools", admin: true,
-    title: "Admin controls", sub: "Mirror sync, project policies and presenter mode" },
+  { id: "admin", label: "Administration", icon: "shield", group: "Tools", admin: true, tint: "yellow",
+    title: "Administration", sub: "Mirror sync, project policies and presenter mode" },
 ];
 const VIEW_IDS = VIEWS.map((v) => v.id);
 
@@ -107,6 +119,7 @@ const VIEW_IDS = VIEWS.map((v) => v.id);
 const EVENT_CATEGORIES = [
   { id: "all", label: "All events" },
   { id: "session", label: "Sessions" },
+  { id: "access", label: "Access" },
   { id: "claim", label: "Claims" },
   { id: "conflict", label: "Conflicts" },
   { id: "verify", label: "Verify" },
@@ -121,6 +134,8 @@ function eventMeta(e) {
   const t = e.type;
   const p = e.payload || {};
   if (t === "agent.session") return { cat: "session", label: "session", icon: "plug", tone: "neutral" };
+  if (t === "agent.revoked" || t === "human.revoked") return { cat: "access", label: "revoked", icon: "userX", tone: "critical" };
+  if (t === "agent.restored" || t === "human.restored") return { cat: "access", label: "restored", icon: "userCheck", tone: "good" };
   if (t === "claim.contested") return { cat: "conflict", label: "contested", icon: "ban", tone: "warning" };
   if (t === "claim.forced") return { cat: "conflict", label: "forced", icon: "zap", tone: "critical" };
   if (t === "verify.failed") return { cat: "verify", label: "verify failed", icon: "xCircle", tone: "critical" };
@@ -145,7 +160,7 @@ function eventMeta(e) {
 }
 
 const ATTENTION_TYPES = ["claim.contested", "claim.forced", "verify.failed", "drift.detected"];
-const NOTIFY_TYPES = ["claim.contested", "claim.forced", "verify.failed", "drift.detected",
+const NOTIFY_TYPES = ["claim.contested", "claim.forced", "verify.failed", "drift.detected", "agent.revoked", "human.revoked",
   "claim.approval_requested", "contract.affected", "notice.created", "forecast.updated"];
 
 const FORECAST_META = {
@@ -162,8 +177,17 @@ const FORECAST_RANK = { conflict: 0, same_file_clean: 1, unknown: 2, none: 3, cl
 
 const NOTICE_KIND_LABEL = {
   contract_change: "interface change", claim_overlap: "overlap", claim_taken_over: "taken over",
-  approval: "approval", info: "info",
+  approval: "approval", info: "info", warning: "admin warning",
 };
+
+// Agent warnings: severity is fixed per rule, never inferred from color alone.
+const SEVERITY = {
+  critical: { label: "Critical", tone: "critical", icon: "xCircle", rank: 0 },
+  high: { label: "High", tone: "serious", icon: "alert", rank: 1 },
+  medium: { label: "Medium", tone: "warning", icon: "flag", rank: 2 },
+  low: { label: "Low", tone: "neutral", icon: "info", rank: 3 },
+};
+const SEVERITY_ORDER = ["critical", "high", "medium", "low"];
 
 function overlaps(a, b) {
   return a === b || (a.endsWith("/") && b.startsWith(a)) || (b.endsWith("/") && a.startsWith(b));
@@ -223,6 +247,7 @@ function dashboard(project, isAdmin) {
 
   return {
     project, isAdmin,
+    me: "",
     events: [],
     state: AVCSReducer.initialState(),
     live: true,
@@ -253,6 +278,7 @@ function dashboard(project, isAdmin) {
     savingPolicies: false,
     lastSync: null,
     _graph: null,
+    _lastReason: "",
     _graphKey: null,
 
     // ---- UI state ----
@@ -279,6 +305,16 @@ function dashboard(project, isAdmin) {
     noticeFilter: "all",
     selectedContract: null,
     selectedNode: null,
+    contractFilter: "all",
+    warnSeverity: "all",
+    warnAgent: "all",
+    warnQuery: "",
+    humans: [],
+    humansLoaded: false,
+    humansError: "",
+    accessBusy: false,
+    noticeKinds: {},
+    revokedNotice: false,
     hoverBucket: null,
     playing: false,
     icon,
@@ -286,13 +322,19 @@ function dashboard(project, isAdmin) {
     async init() {
       if (!this.project) return;
       this.theme = document.documentElement.getAttribute("data-theme") || "dark";
+      this.me = (this.$el && this.$el.dataset && this.$el.dataset.me) || "";
       this.loadSession();
       this.syncViewFromHash();
       window.addEventListener("hashchange", () => this.syncViewFromHash());
       setInterval(() => { this.now = Date.now(); }, 1000);
       this.$watch("message", (text) => { if (text) this.toast(text); });
-      this.$watch("view", () => this.$nextTick(() => this.drawGraph(true)));
+      this.$watch("view", (v) => {
+        this.$nextTick(() => this.drawGraph(true));
+        setTimeout(() => this.drawGraph(true), 60);  // nested x-if blocks render a tick later
+        if (v === "access") this.loadHumans();
+      });
       this.loadRepo();
+      this.loadHumans();
       try {
         let since = 0;
         for (;;) {
@@ -336,8 +378,15 @@ function dashboard(project, isAdmin) {
           this.state = Object.assign({}, this.state);
         }
         if (["drift.detected", "claim.released", "claim.created", "agent.session"].includes(e.type)) this.refreshStats();
+        if (e.type.startsWith("human.") || e.type.startsWith("agent.re")) { this.refreshStats(); this.loadHumans(); }
       };
       STREAM_TYPES.forEach((t) => source.addEventListener(t, handle));
+      source.addEventListener("access.revoked", () => {
+        source.close();
+        this.connected = false;
+        this.revokedNotice = true;
+        setTimeout(() => { window.location = "/login"; }, 4000);
+      });
     },
 
     async refreshStats() {
@@ -380,6 +429,11 @@ function dashboard(project, isAdmin) {
       return groups;
     },
     get currentView() { return VIEWS.find((v) => v.id === this.view) || VIEWS[0]; },
+    get viewIndex() {
+      const list = VIEWS.filter((v) => !v.admin || this.isAdmin);
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${pad(list.findIndex((v) => v.id === this.view) + 1)} / ${pad(list.length)}`;
+    },
     navBadge(id) {
       if (id === "claims") {
         const n = this.claimList.filter((c) => c.status === "pending_approval").length;
@@ -394,6 +448,16 @@ function dashboard(project, isAdmin) {
         return n ? { n, tone: "info", title: `${n} unread notices` } : null;
       }
       if (id === "agents") return this.agentList.length ? { n: this.agentList.length, tone: "neutral" } : null;
+      if (id === "warnings") {
+        const c = this.warningCounts;
+        const n = c.critical + c.high;
+        return n ? { n, tone: c.critical ? "critical" : "serious", title: `${c.critical} critical, ${c.high} high` } : null;
+      }
+      if (id === "access") {
+        const n = this.agentList.filter((a) => a.access.revoked).length;
+        return n ? { n, tone: "neutral", title: `${n} revoked session(s)` } : null;
+      }
+      if (id === "contracts") return this.contractList.length ? { n: this.contractList.length, tone: "neutral" } : null;
       return null;
     },
     toggleTheme() {
@@ -404,7 +468,7 @@ function dashboard(project, isAdmin) {
       this.$nextTick(() => this.drawGraph(true));
     },
     toast(text, tone) {
-      const t = tone || (/(fail|error|denied|forbidden|refused|warning|blocked)/i.test(text) ? "critical" : "good");
+      const t = tone || (/(fail|error|denied|forbidden|refused|blocked)/i.test(text) ? "critical" : /^sync warning/i.test(text) ? "warning" : "good");
       const id = ++toastId;
       this.toasts.push({ id, text, tone: t });
       setTimeout(() => { this.toasts = this.toasts.filter((x) => x.id !== id); }, 5200);
@@ -419,7 +483,7 @@ function dashboard(project, isAdmin) {
 
     // ---- confirmation dialog (replaces window.confirm for guarded actions) ----
     askConfirm(opts) {
-      this.modal = Object.assign({ tone: "danger", confirmLabel: "Confirm", items: [], requireText: "", input: "" }, opts);
+      this.modal = Object.assign({ tone: "danger", confirmLabel: "Confirm", items: [], requireText: "", input: "", reason: "", reasonField: false }, opts);
       this.$nextTick(() => {
         const el = document.querySelector(".modal [data-autofocus]");
         if (el) el.focus();
@@ -432,6 +496,7 @@ function dashboard(project, isAdmin) {
     },
     closeModal(ok) {
       if (ok && !this.modalReady) return;
+      this._lastReason = ok && this.modal && this.modal.reasonField ? (this.modal.reason || "").trim() : "";
       this.modal = null;
       if (modalResolve) { const r = modalResolve; modalResolve = null; r(Boolean(ok)); }
     },
@@ -527,9 +592,23 @@ function dashboard(project, isAdmin) {
       return Object.values(this.state.claims).filter((c) => LIVE_STATUSES.includes(c.status))
         .sort((a, b) => (a.status === b.status ? 0 : a.status === "active" ? -1 : 1));
     },
+    get releasedClaims() {
+      return Object.values(this.state.claims).filter((c) => c.status === "done" || c.status === "abandoned")
+        .sort((a, b) => String(b.endedAt || "").localeCompare(String(a.endedAt || ""))).slice(0, 30);
+    },
+    // Live claims that another agent was refused against (and no admin override happened).
+    get contestedClaimIds() {
+      const ids = {};
+      Object.values(this.state.contested).forEach((a) => {
+        if (a.forced) return;
+        (a.conflicts || []).forEach((x) => { ids[x.claim_id] = (ids[x.claim_id] || 0) + 1; });
+      });
+      return ids;
+    },
     get claimCounts() {
       const list = this.claimList;
       return {
+        released: this.releasedClaims.length,
         all: list.length,
         active: list.filter((c) => c.status === "active").length,
         stale: list.filter((c) => c.status === "stale").length,
@@ -541,15 +620,22 @@ function dashboard(project, isAdmin) {
       const match = (c) => !q || [c.human, c.tool, c.branch, c.intent, c.task, c.id, c.label]
         .concat(c.paths.map((p) => p.path)).some((v) => v && String(v).toLowerCase().includes(q));
       const list = this.claimList.filter((c) => (this.claimFilter === "all" || c.status === this.claimFilter) && match(c));
+      const released = this.releasedClaims.filter(match);
       const order = [
         { status: "pending_approval", title: "Awaiting approval", hint: "Protected paths: a human must approve before editing" },
         { status: "active", title: "Active", hint: "Lease is live; other agents are refused overlapping exclusive claims" },
         { status: "stale", title: "Stale", hint: "Lease expired: another agent may take these paths over" },
       ];
-      return order.map((g) => Object.assign({}, g, { claims: list.filter((c) => c.status === g.status) }))
-        .filter((g) => g.claims.length);
+      const groups = order.map((g) => Object.assign({}, g, { claims: list.filter((c) => c.status === g.status) }));
+      if (this.claimFilter === "all" || this.claimFilter === "released") {
+        groups.push({ status: "released", title: "Released", hint: "Recently released or abandoned: the paths are free again",
+          claims: this.claimFilter === "released" ? released : released.slice(0, 6) });
+      }
+      return groups.filter((g) => g.claims.length);
     },
     claimStatus(c) {
+      if (c.status === "done") return { label: "Released", tone: "neutral", icon: "unlock" };
+      if (c.status === "abandoned") return { label: "Abandoned", tone: "neutral", icon: "unlock" };
       if (c.status === "pending_approval") return { label: "Needs approval", tone: "warning", icon: "shield" };
       if (c.status === "stale") return { label: "Stale", tone: "serious", icon: "hourglass" };
       if (c.forced_by) return { label: "Forced", tone: "critical", icon: "zap" };
@@ -589,8 +675,21 @@ function dashboard(project, isAdmin) {
           lastSeen,
           presence: age < ONLINE_MS ? "online" : age < IDLE_MS ? "idle" : "offline",
           unread: (this.state.notices[a.id] || []).filter((n) => !n.read).length,
+          access: this.accessOf(a),
+          warnings: this.agentWarningSummary(a.id),
         });
       });
+    },
+    accessOf(a) {
+      if (a.revoked) {
+        return { revoked: true, scope: "session", label: "Session revoked", by: a.revoked.by, at: a.revoked.at,
+          reason: a.revoked.reason, tone: "critical" };
+      }
+      if (a.humanRevoked) {
+        return { revoked: true, scope: "human", label: "Owner revoked", by: a.humanRevoked.by, at: a.humanRevoked.at,
+          reason: a.humanRevoked.reason, tone: "critical" };
+      }
+      return { revoked: false, scope: null, label: "Active", tone: "good" };
     },
     get onlineAgents() { return this.agentList.filter((a) => a.presence === "online"); },
     presenceLabel(p) { return { online: "Active", idle: "Idle", offline: "Offline" }[p]; },
@@ -603,9 +702,242 @@ function dashboard(project, isAdmin) {
     },
     agentById(id) {
       const a = this.state.agents[id] || allAgents[id];
-      return a ? { human: a.human, tool: a.tool, color: this.color(id), initials: this.initials(a.human) } : null;
+      return a ? { human: a.human, tool: a.tool, label: a.label, color: this.color(id), initials: this.initials(a.human) } : null;
+    },
+    agentName(id) {
+      const a = this.agentById(id);
+      if (!a) return id === "unattributed" ? "Unattributed" : (id || "unknown");
+      return `${a.human} · ${a.tool}${a.label ? " · " + a.label : ""}`;
     },
     filterClaimsBy(text) { this.claimQuery = text; this.claimFilter = "all"; this.go("claims"); },
+
+    // ---- agent warnings (derived from real ledger events; nothing is synthesized) ----
+    get warningItems() {
+      const key = `${this.events.length}|${this.replayIndex}`;
+      return cached("warnings", key, () => {
+        const out = [];
+        const claims = this.state.claims;
+        const ownersOf = (branch) => {
+          const ids = {};
+          Object.values(claims).forEach((c) => { if (branch && c.branch === branch) ids[c.agent_id] = true; });
+          return Object.keys(ids);
+        };
+        const holderText = (h) => (h ? `${h.human} (${h.tool})` : "another agent");
+        const add = (e, n, agentId, severity, rule, reason, extra) => out.push(Object.assign({
+          key: `${e.seq}:${n}:${agentId || "-"}`, seq: e.seq, ts: e.ts, type: e.type,
+          agentId: agentId || null, severity, rule, reason, files: [] }, extra || {}));
+        this.events.slice(0, this.replayIndex).forEach((e) => {
+          const p = e.payload || {};
+          switch (e.type) {
+            case "claim.contested": {
+              const holders = (p.conflicts || []).map((c) => holderText(c.held_by)).filter((v, i, a) => a.indexOf(v) === i);
+              add(e, 0, p.agent_id, "high", "Conflicting claim attempt",
+                `Asked for ${(p.paths || []).map((x) => x.path).join(", ")} while ${holders.join(", ") || "another agent"} held it exclusively; the server refused.`,
+                { files: (p.paths || []).map((x) => x.path), branch: p.branch });
+              break;
+            }
+            case "claim.created":
+              (p.warnings || []).forEach((w, n) => {
+                if (w.kind === "held_exclusive") {
+                  add(e, n, p.claim.agent_id, "medium", "Shared claim over an exclusive hold",
+                    `Claimed ${w.path} as shared while ${holderText(w.held_by)} holds it exclusively.`,
+                    { files: [w.path], branch: p.claim.branch });
+                } else if (w.kind === "shared_dependents") {
+                  add(e, n, p.claim.agent_id, "low", "Exclusive claim over shared dependents",
+                    `Took ${w.path} exclusively while ${this.plural((w.agents || []).length, "agent")} depend on it (they were notified).`,
+                    { files: [w.path], branch: p.claim.branch });
+                }
+              });
+              break;
+            case "verify.failed":
+            case "verify.passed": {
+              const rules = {
+                held_by_other: ["critical", "Edited a path held by another agent"],
+                protected_unapproved: ["critical", "Edited a protected path without approval"],
+                undeclared_edit: e.type === "verify.failed" ? ["high", "Edited without a claim (push blocked)"] : ["medium", "Edited without a claim"],
+                stale_claim: ["low", "Edited under an expired lease"],
+              };
+              const groups = {};
+              (p.violations || []).concat(p.warnings || []).forEach((v) => {
+                (groups[v.kind] = groups[v.kind] || []).push(v);
+              });
+              const agents = e.agent_id ? [e.agent_id] : ownersOf(p.branch);
+              Object.entries(groups).forEach(([kind, list], n) => {
+                const rule = rules[kind] || ["medium", kind.replace(/_/g, " ")];
+                const reason = list.length === 1 ? list[0].message || `${list[0].file}: ${kind}` :
+                  `${list.length} files on ${p.branch || "a branch"}${p.ci ? " (CI)" : ""}: ${list.map((v) => v.file).join(", ")}`;
+                (agents.length ? agents : [null]).forEach((id) => add(e, n, id, rule[0], rule[1], reason,
+                  { files: list.map((v) => v.file), branch: p.branch, ci: p.ci }));
+              });
+              break;
+            }
+            case "drift.detected": {
+              const pct = Math.round((p.precision || 0) * 100);
+              add(e, 0, p.agent_id, p.precision < 0.5 ? "high" : "medium", "Touched files outside its claim",
+                `Changed ${(p.undeclared || []).join(", ")} without a claim covering them (claim ${p.claim_id}, ${pct}% of its changes were claimed).`,
+                { files: p.undeclared || [] });
+              break;
+            }
+            case "claim.stale": {
+              const c = claims[p.claim_id];
+              add(e, 0, e.agent_id || (c && c.agent_id), "low", "Lease expired while holding a claim",
+                `Claim ${p.claim_id} stopped heartbeating; its paths can now be taken over.`,
+                { files: c ? c.paths.map((x) => x.path) : [] });
+              break;
+            }
+            case "notice.created":
+              if (p.kind === "warning") {
+                add(e, 0, p.to_agent, "medium", "Warning from an admin", p.summary);
+              }
+              break;
+            case "agent.revoked":
+              add(e, 0, p.agent_id, "critical", "Access revoked",
+                `${p.by} revoked this session${p.reason ? `: ${p.reason}` : " (no reason given)"}.`, { by: p.by });
+              break;
+            case "human.revoked":
+              (p.agents || []).forEach((id, n) => add(e, n, id, "critical", "Owner's access revoked",
+                `${p.by} revoked every session of ${p.human}${p.reason ? `: ${p.reason}` : ""}.`, { by: p.by }));
+              break;
+            case "agent.restored":
+              out.forEach((w) => {
+                if (w.type === "agent.revoked" && w.agentId === p.agent_id && !w.restored) w.restored = { by: p.by, ts: e.ts };
+              });
+              break;
+            case "human.restored":
+              out.forEach((w) => {
+                const who = w.agentId && (this.state.agents[w.agentId] || allAgents[w.agentId]);
+                if (w.type === "human.revoked" && who && who.human === p.human && !w.restored) w.restored = { by: p.by, ts: e.ts };
+              });
+              break;
+            default:
+              break;
+          }
+        });
+        return out.reverse();
+      });
+    },
+    severityMeta(s) { return SEVERITY[s] || SEVERITY.low; },
+    get severityOrder() { return SEVERITY_ORDER; },
+    get warningCounts() {
+      const c = { all: 0, critical: 0, high: 0, medium: 0, low: 0 };
+      this.warningItems.forEach((w) => { c.all += 1; c[w.severity] += 1; });
+      return c;
+    },
+    agentWarningSummary(id) {
+      const list = this.warningItems.filter((w) => w.agentId === id);
+      const worst = list.reduce((acc, w) => (acc === null || SEVERITY[w.severity].rank < SEVERITY[acc].rank ? w.severity : acc), null);
+      return { total: list.length, worst, high: list.filter((w) => w.severity === "critical" || w.severity === "high").length };
+    },
+    get warningsByAgent() {
+      const map = {};
+      this.warningItems.forEach((w) => {
+        const id = w.agentId || "unattributed";
+        if (!map[id]) map[id] = { id, critical: 0, high: 0, medium: 0, low: 0, total: 0 };
+        map[id][w.severity] += 1;
+        map[id].total += 1;
+      });
+      return Object.values(map).sort((a, b) => (b.critical - a.critical) || (b.high - a.high) || (b.total - a.total));
+    },
+    get warningsFiltered() {
+      const q = this.warnQuery.trim().toLowerCase();
+      return this.warningItems.filter((w) =>
+        (this.warnSeverity === "all" || w.severity === this.warnSeverity) &&
+        (this.warnAgent === "all" || (w.agentId || "unattributed") === this.warnAgent) &&
+        (!q || [w.rule, w.reason, w.branch].concat(w.files).some((v) => v && String(v).toLowerCase().includes(q))))
+        .slice(0, 150);
+    },
+    showAgentWarnings(id) { this.warnAgent = id; this.warnSeverity = "all"; this.go("warnings"); },
+
+    // ---- access management ----
+    async loadHumans() {
+      if (!this.isAdmin) return;
+      try {
+        this.humans = await api("/admin/humans");
+        this.humansError = "";
+      } catch (err) { this.humansError = err.message; }
+      this.humansLoaded = true;
+    },
+    get accessCounts() {
+      const list = this.agentList;
+      return {
+        sessions: list.length,
+        active: list.filter((a) => !a.access.revoked).length,
+        revoked: list.filter((a) => a.access.revoked).length,
+        people: this.humans.length,
+        peopleRevoked: this.humans.filter((h) => h.revoked).length,
+      };
+    },
+    humanSessions(h) {
+      return (h.agents || []).filter((x) => x.project === this.project).length;
+    },
+    async _accessCall(path, label, body) {
+      this.accessBusy = true;
+      try {
+        await api(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify(body || {}),
+        });
+        this.toast(`${label}: done`, "good");
+        this.refreshStats();
+        this.loadHumans();
+      } catch (err) {
+        this.toast(`${label} failed: ${err.message}`, "critical");
+      } finally { this.accessBusy = false; }
+    },
+    async revokeAgent(a) {
+      const items = [
+        "Every agent call with this session ID is refused (403) from now on, including MCP and CLI.",
+        "The same tool + label cannot register again until you restore it.",
+        `${this.plural(a.claims.length, "live claim")} will be abandoned so other agents can take the paths.`,
+        `To cut off every session ${a.human} has, revoke the person instead.`,
+      ];
+      const ok = await this.askConfirm({
+        title: `Revoke ${a.human}'s ${a.tool} session?`,
+        body: `${a.human} · ${a.tool}${a.label ? " · " + a.label : ""} · ${a.id}`,
+        paths: a.files.map((p) => p.path),
+        items, tone: "danger", confirmLabel: "Revoke session", reasonField: true,
+      });
+      if (!ok) return;
+      await this._accessCall(`/agents/${encodeURIComponent(a.id)}/revoke`, `Revoke ${a.human} (${a.tool})`,
+        { reason: this._lastReason || null });
+    },
+    async restoreAgent(a) {
+      const ok = await this.askConfirm({
+        title: `Restore ${a.human}'s ${a.tool} session?`,
+        body: `${a.human} · ${a.tool}${a.label ? " · " + a.label : ""}`,
+        items: ["The session can call the ledger again with its existing credentials.",
+          "Abandoned claims are not given back; the agent must claim again."],
+        tone: "primary", confirmLabel: "Restore session",
+      });
+      if (ok) await this._accessCall(`/agents/${encodeURIComponent(a.id)}/restore`, `Restore ${a.human} (${a.tool})`);
+    },
+    async revokeHuman(h) {
+      const sessions = (h.agents || []).length;
+      const ok = await this.askConfirm({
+        title: `Revoke all access for ${h.name}?`,
+        body: `${h.is_admin ? "Administrator" : "Member"} · ${this.plural(sessions, "agent session")} across all projects`,
+        items: [
+          "Their personal token stops working immediately: dashboard, CLI, MCP and CI all get 401.",
+          "Open dashboard tabs are signed out within a few seconds.",
+          "All of their live claims, in every project, are abandoned.",
+          "Restoring re-enables the same token. Rotate it with avcs-admin rotate-token if it may have leaked.",
+        ],
+        tone: "danger", confirmLabel: "Revoke access", reasonField: true, requireText: h.name,
+      });
+      if (!ok) return;
+      await this._accessCall(`/admin/humans/${encodeURIComponent(h.name)}/revoke`, `Revoke ${h.name}`,
+        { reason: this._lastReason || null });
+    },
+    async restoreHuman(h) {
+      const ok = await this.askConfirm({
+        title: `Restore access for ${h.name}?`,
+        body: h.revoked_reason ? `Revoked by ${h.revoked_by}: ${h.revoked_reason}` : `Revoked by ${h.revoked_by}`,
+        items: ["Their existing token works again for every session that is not revoked on its own."],
+        tone: "primary", confirmLabel: "Restore access",
+      });
+      if (ok) await this._accessCall(`/admin/humans/${encodeURIComponent(h.name)}/restore`, `Restore ${h.name}`);
+    },
 
     // ---- conflict feed ----
     get feedItems() {
@@ -802,9 +1134,44 @@ function dashboard(project, isAdmin) {
     get activeContract() {
       return (this.selectedContract && this.state.contracts[this.selectedContract]) || this.contract;
     },
-    selectContract(id) { this.selectedContract = id; this.selectedNode = null; this.drawGraph(true); },
+    selectContract(id) {
+      this.selectedContract = id;
+      this.selectedNode = null;
+      this.$nextTick(() => this.drawGraph(true));
+      setTimeout(() => this.drawGraph(true), 60);
+    },
     contractStage(c) { return { proposed: 0, committed: 1, merged: 2 }[c && c.status] || 0; },
     contractAuthor(c) { return c ? this.agentById(c.agent_id) : null; },
+    get contractCounts() {
+      const list = this.contractList;
+      const n = (st) => list.filter((c) => (c.status || "proposed") === st).length;
+      return { all: list.length, proposed: n("proposed"), committed: n("committed"), merged: n("merged") };
+    },
+    get contractsFiltered() {
+      return this.contractList.filter((c) => this.contractFilter === "all" || (c.status || "proposed") === this.contractFilter);
+    },
+    // What the analysis actually reports, without inventing relationships.
+    impactOf(c) {
+      if (!c) return { state: "none" };
+      const b = c.blast;
+      if (!b) return { state: "pending", label: "Analysis pending", tone: "info" };
+      if (b.error) return { state: "error", label: "Analysis unavailable", tone: "warning", error: b.error };
+      const holders = {};
+      (b.agents || []).forEach((a) => a.files.forEach((f) => { (holders[f] = holders[f] || []).push(a); }));
+      const direct = (b.files || []).map((f) => ({ file: f, holders: holders[f] || [] }));
+      return {
+        state: direct.length ? "ok" : "empty",
+        label: direct.length ? `${this.plural(direct.length, "file")} · ${this.plural((b.agents || []).length, "agent")}` : "No references found",
+        tone: direct.length ? ((b.agents || []).length ? "serious" : "warning") : "good",
+        direct, downstream: b.agents || [], unclaimed: b.unclaimed_files || [],
+        method: b.method, ref: b.ref,
+      };
+    },
+    methodLabel(m) {
+      return { "ast+grep": "Python ast name match + git grep", path: "Python import graph + path grep",
+        grep_fixed: "git grep (fixed string)", grep_fixed_route: "git grep for the route", none: "not computed" }[m] || m || "—";
+    },
+    openBlast(id) { this.selectedContract = id; this.selectedNode = null; this.go("blast"); },
 
     // ---- inbox & decisions ----
     get noticeList() {
@@ -874,6 +1241,11 @@ function dashboard(project, isAdmin) {
       this.feedItems.filter((f) => f.open && f.kind === "violation").slice(0, 3).forEach((f) => items.push({
         key: `v:${f.seq}`, tone: "critical", icon: "xCircle", view: "conflicts",
         title: `${f.kindLabel} on ${f.branch || "a branch"}`, detail: (f.files || []).join(", ") }));
+      this.warningItems.filter((w) => w.severity === "critical" && w.type !== "verify.failed").slice(0, 2).forEach((w) => {
+        const who = this.agentById(w.agentId);
+        items.push({ key: `w:${w.key}`, tone: "critical", icon: "flag", view: "warnings",
+          title: `${who ? who.human + ": " : ""}${w.rule}`, detail: w.files.join(", ") || w.reason });
+      });
       this.claimList.filter((c) => c.status === "stale").forEach((c) => items.push({
         key: `s:${c.id}`, tone: "serious", icon: "hourglass", view: "claims",
         title: `${c.human}'s claim went stale`, detail: c.paths.map((p) => p.path).join(", ") }));
@@ -1176,12 +1548,13 @@ function dashboard(project, isAdmin) {
         await api(`/agents/${encodeURIComponent(a.id)}/notice`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
-          body: JSON.stringify({ message: text, kind: "info" }),
+          body: JSON.stringify({ message: text, kind: this.noticeKinds[a.id] === "warning" ? "warning" : "info" }),
         });
+        const kind = this.noticeKinds[a.id] === "warning" ? "warning" : "notice";
         this.noticeDrafts[a.id] = "";
         this.noticeOpen[a.id] = false;
-        this.message = `Sent notice to ${a.human} (${a.tool})`;
-      } catch (err) { this.message = `Send notice failed: ${err.message}`; }
+        this.toast(`Sent ${kind} to ${a.human} (${a.tool})`, "good");
+      } catch (err) { this.toast(`Send notice failed: ${err.message}`, "critical"); }
     },
     async copyPrompt(id, text) {
       try {
@@ -1276,7 +1649,7 @@ function dashboard(project, isAdmin) {
       c.blast.agents.forEach((a) => a.files.forEach((f) => { (agentFiles[f] = agentFiles[f] || []).push(a); }));
       c.blast.files.forEach((f) => {
         elements.push({ data: { id: `f:${f}`, label: f, type: agentFiles[f] ? "file" : "unclaimed" } });
-        elements.push({ data: { source: "contract", target: `f:${f}` } });
+        elements.push({ data: { source: "contract", target: `f:${f}`, kind: "direct" } });
       });
       const seriesHex = (id) => {
         const v = this.color(id).match(/--series-\d+/);
@@ -1285,7 +1658,7 @@ function dashboard(project, isAdmin) {
       c.blast.agents.forEach((a) => {
         elements.push({ data: { id: `a:${a.agent_id}`, label: `${a.human} (${a.tool})`, type: "agent",
           color: seriesHex(a.agent_id) } });
-        a.files.forEach((f) => elements.push({ data: { source: `f:${f}`, target: `a:${a.agent_id}` } }));
+        a.files.forEach((f) => elements.push({ data: { source: `f:${f}`, target: `a:${a.agent_id}`, kind: "down" } }));
       });
       const ink = this._css("--text-2"), surface = this._css("--surface"), line = this._css("--border-strong");
       const font = getComputedStyle(document.body).fontFamily;
@@ -1306,6 +1679,7 @@ function dashboard(project, isAdmin) {
           { selector: 'node[type="agent"]', style: { "background-color": "data(color)", width: 26, height: 26 } },
           { selector: "edge", style: { width: 1.5, "line-color": line, "target-arrow-shape": "triangle",
             "target-arrow-color": line, "curve-style": "bezier", "arrow-scale": 0.8 } },
+          { selector: 'edge[kind="down"]', style: { "line-style": "dashed", "line-dash-pattern": [5, 4] } },
           { selector: ".faded", style: { opacity: 0.18 } },
           { selector: "node.picked", style: { "border-color": this._css("--accent"), "border-width": 3 } },
         ],
@@ -1332,11 +1706,11 @@ function dashboard(project, isAdmin) {
       if (d.type === "agent") {
         const id = d.id.slice(2);
         const entry = c.blast.agents.find((a) => a.agent_id === id) || { files: [] };
-        return { title: d.label, kind: "affected agent · notified via inbox", lines: entry.files };
+        return { title: d.label, kind: "downstream · holds a claim on referencing files (notified)", lines: entry.files };
       }
       const f = d.id.slice(2);
       const holders = (agentFiles[f] || []).map((a) => `${a.human} (${a.tool})`);
-      return { title: f, kind: holders.length ? "claimed file" : "unclaimed file",
+      return { title: f, kind: holders.length ? "direct impact · claimed file" : "direct impact · unclaimed file",
         lines: holders.length ? holders.map((h) => `claimed by ${h}`) : ["No active claim covers this file"] };
     },
     graphZoom(factor) {

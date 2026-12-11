@@ -54,6 +54,8 @@ def authenticate(ctx: ServiceContext, token: str | None) -> Caller:
     # The lookup is by hash; compare again in constant time as a belt-and-braces check.
     if human is None or not hmac.compare_digest(human.token_hash, digest):
         raise Unauthorized("invalid token")
+    if human.revoked_at:
+        raise Unauthorized(f"access for {human.name} has been revoked by an admin")
     return Caller(human_id=human.id, human_name=human.name, is_admin=human.is_admin)
 
 
