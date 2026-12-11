@@ -5,7 +5,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 
 from server.api.deps import current_human, get_ctx
-from server.models.api import AdminNoticeRequest, RevokeRequest, SessionRequest, SessionResponse
+from server.models.api import (
+    AdminNoticeRequest, PasskeyCreateRequest, PasskeyCreateResponse,
+    PasskeyPairRequest, PasskeyPairResponse, RevokeRequest, SessionRequest, SessionResponse,
+)
 from server.services import access_service, agent_service
 from server.services.common import Caller, ServiceContext
 
@@ -16,6 +19,21 @@ router = APIRouter(tags=["agents"])
 def register_session(body: SessionRequest, caller: Caller = Depends(current_human),
                      ctx: ServiceContext = Depends(get_ctx)):
     return agent_service.register_session(ctx, caller, body.project, body.tool, body.label)
+
+
+@router.post("/agents/passkey", response_model=PasskeyCreateResponse)
+def create_passkey(body: PasskeyCreateRequest, caller: Caller = Depends(current_human),
+                   ctx: ServiceContext = Depends(get_ctx)):
+    """Create a short-lived, single-use passkey for pairing an agent."""
+    return agent_service.create_passkey(
+        ctx, caller, body.project, tool=body.tool, label=body.label, ttl_seconds=body.ttl_seconds,
+    )
+
+
+@router.post("/agents/pair", response_model=PasskeyPairResponse)
+def pair_with_passkey(body: PasskeyPairRequest, ctx: ServiceContext = Depends(get_ctx)):
+    """Redeem a single-use passkey to obtain a scoped, non-admin agent token and session."""
+    return agent_service.pair_with_passkey(ctx, body.passkey, tool=body.tool, label=body.label)
 
 
 @router.get("/agents")

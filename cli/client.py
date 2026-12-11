@@ -33,6 +33,40 @@ class Unreachable(RuntimeError):
     pass
 
 
+def pair_with_passkey(
+    server_url: str,
+    passkey: str,
+    tool: str | None = None,
+    label: str | None = None,
+    timeout: float = 15.0,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
+    """Redeem a single-use dashboard passkey via POST /agents/pair (no prior token required)."""
+    normalized = (server_url or "").strip().rstrip("/")
+    if not normalized:
+        raise ValueError("server URL is required (AVCS_SERVER_URL, .avcs/config.yml, or server_url argument)")
+    body: dict[str, Any] = {"passkey": passkey.strip()}
+    if tool and tool.strip():
+        body["tool"] = tool.strip()
+    if label and label.strip():
+        body["label"] = label.strip()
+    try:
+        with httpx.Client(base_url=normalized, timeout=httpx.Timeout(timeout, connect=5.0),
+                          headers={"User-Agent": "avcs-client/0.1"}, transport=transport) as http:
+            resp = http.post("/agents/pair", json=body)
+    except httpx.TimeoutException as exc:
+        raise Unreachable(f"AgentVCS server timed out at {normalized} ({exc}).") from exc
+    except httpx.TransportError as exc:
+        raise Unreachable(f"AgentVCS server unreachable at {normalized} ({exc}).") from exc
+    if resp.status_code >= 400:
+        try:
+            detail = resp.json()
+        except ValueError:
+            detail = resp.text
+        raise ApiError(resp.status_code, detail)
+    return resp.json()
+
+
 class AvcsClient:
     def __init__(self, server_url: str, token: str | None, project: str, tool: str = "custom",
                  label: str | None = None, timeout: float = 20.0, connect_timeout: float = 5.0,

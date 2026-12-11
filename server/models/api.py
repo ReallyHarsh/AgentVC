@@ -29,6 +29,39 @@ class SessionResponse(BaseModel):
     label: str | None
 
 
+class PasskeyCreateRequest(_Req):
+    project: str = Field(min_length=1, max_length=64)
+    tool: str | None = Field(default="custom", max_length=32)
+    label: str | None = Field(default=None, max_length=64)
+    ttl_seconds: int = Field(default=600, ge=60, le=3600)
+
+
+class PasskeyCreateResponse(BaseModel):
+    id: str
+    passkey: str
+    project: str
+    human: str
+    tool: str | None
+    label: str | None
+    expires_at: str
+
+
+class PasskeyPairRequest(_Req):
+    passkey: str = Field(min_length=6, max_length=64)
+    tool: str | None = Field(default=None, max_length=32)
+    label: str | None = Field(default=None, max_length=64)
+
+
+class PasskeyPairResponse(BaseModel):
+    token: str
+    agent_id: str
+    project: str
+    human: str
+    tool: str
+    label: str | None
+    passkey_id: str
+
+
 class ClaimContextPayload(_Req):
     working_summary: str = Field(default="", max_length=4000)
     symbols: list[str] = Field(default_factory=list, max_length=100)

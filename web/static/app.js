@@ -265,6 +265,9 @@ function dashboard(project, isAdmin) {
     syncing: false,
     session: null,
     sessionForm: { tool: "antigravity", label: "" },
+    passkeyForm: { tool: "antigravity", label: "", ttl_seconds: 600 },
+    activePasskey: null,
+    generatingPasskey: false,
     actionForm: { paths: "", intent: "", mode: "exclusive", branch: "" },
     actionOutput: "",
     noticeOpen: {},
@@ -1515,6 +1518,38 @@ function dashboard(project, isAdmin) {
           if (!this.actionForm.branch && parsed.label) this.actionForm.branch = parsed.label;
         }
       } catch (err) { this.session = null; }
+    },
+    get passkeyPromptSnippet() {
+      if (!this.activePasskey) return "";
+      const origin = window.location.origin;
+      return `Connect to AgentVCS at ${origin} using passkey ${this.activePasskey.passkey}`;
+    },
+    get passkeyCliSnippet() {
+      if (!this.activePasskey) return "";
+      const origin = window.location.origin;
+      return `avcs pair ${this.activePasskey.passkey} --server ${origin}`;
+    },
+    async generatePasskey() {
+      this.generatingPasskey = true;
+      try {
+        const label = (this.passkeyForm.label || "").trim() || null;
+        const res = await api("/agents/passkey", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify({
+            project: this.project,
+            tool: this.passkeyForm.tool || "custom",
+            label,
+            ttl_seconds: Number(this.passkeyForm.ttl_seconds) || 600,
+          }),
+        });
+        this.activePasskey = res;
+        this.toast(`Passkey generated for ${res.tool} (single-use, expires ${new Date(res.expires_at).toLocaleTimeString()})`);
+      } catch (err) {
+        this.toast(`Passkey generation failed: ${err.message}`, "critical");
+      } finally {
+        this.generatingPasskey = false;
+      }
     },
     async connectSession() {
       this.connecting = true;

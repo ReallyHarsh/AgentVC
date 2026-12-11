@@ -15,10 +15,10 @@ from typing import Any, Optional
 
 import typer
 
-from cli.client import ApiError, AvcsClient, Unreachable, format_api_error
+from cli.client import ApiError, AvcsClient, Unreachable, format_api_error, pair_with_passkey
 from cli.workspace import (
-    WorkspaceError, changed_files, expand_paths, load_workspace, push_ranges, save_credentials,
-    staged_files, git,
+    WorkspaceError, changed_files, expand_paths, load_workspace, push_ranges, save_cached_agent_id,
+    save_credentials, session_cache_key, staged_files, git,
 )
 
 app = typer.Typer(help="AgentVCS: claim files before editing, see who holds what.", no_args_is_help=True,
@@ -147,6 +147,36 @@ def login(
         _fail(f"Token rejected by {url}: HTTP {exc.status}")
     path = save_credentials(url, token)
     typer.echo(f"Logged in to {url}; token saved to {path}")
+
+
+@app.command()
+def pair(
+    passkey: str = typer.Argument(..., help="Single-use passkey from the AgentVCS dashboard"),
+    server: Optional[str] = typer.Option(None, "--server", help="Defaults to server_url in .avcs/config.yml"),
+    tool: Optional[str] = typer.Option(None, "--tool", help="Optional tool slug override"),
+    label: Optional[str] = typer.Option(None, "--label", help="Optional agent label override"),
+):
+    """Connect this machine/agent using a one-time passkey from the dashboard."""
+    ws = load_workspace()
+    url = (server or ws.server_url).strip().rstrip("/")
+    if not url:
+        _fail("Give --server or run inside a repo with .avcs/config.yml.")
+    try:
+        res = pair_with_passkey(url, passkey, tool=tool, label=label)
+    except (Unreachable, ValueError) as exc:
+        _fail(str(exc))
+    except ApiError as exc:
+        _fail(format_api_error(exc, url))
+    cred_path = save_credentials(url, res["token"])
+    key = session_cache_key(url, res["project"], res["tool"], res.get("label"), res["token"])
+    if (ws.root / ".avcs").is_dir():
+        save_cached_agent_id(ws.root, key, res["agent_id"])
+    typer.echo(
+        f"Paired as {res['human']} ({res['tool']}"
+        + (f" / {res['label']}" if res.get("label") else "")
+        + f") on project '{res['project']}' (agent_id: {res['agent_id']})."
+    )
+    typer.echo(f"Scoped token saved to {cred_path}")
 
 
 @app.command()

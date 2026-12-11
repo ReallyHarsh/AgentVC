@@ -705,7 +705,8 @@ input::placeholder, textarea::placeholder { color: var(--text-3); }
   padding: 8px 10px; border-radius: var(--radius); background: color-mix(in srgb, var(--warning) 9%, transparent);
   border: 1px solid color-mix(in srgb, var(--warning) 22%, transparent);
 }
-.agent-foot { display: flex; gap: 6px; justify-content: flex-end; margin-top: auto; }
+.agent-foot { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; margin-top: auto; }
+.agent-foot .btn { white-space: nowrap; }
 .notice-form { display: flex; gap: 6px; }
 .notice-form input { flex: 1; min-width: 0; }
 

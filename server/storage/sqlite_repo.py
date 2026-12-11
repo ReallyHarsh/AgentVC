@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
 from server.storage.interfaces import (
-    Agent, AgentRepo, Claim, ClaimPath, ClaimRepo, Contract, ContractRepo, Decision,
+    Agent, AgentRepo, AgentToken, AgentTokenRepo, Claim, ClaimPath, ClaimRepo, Contract, ContractRepo, Decision,
     DecisionRepo, Event, EventRepo, Forecast, ForecastRepo, HonestyRecord, HonestyRepo,
-    Human, HumanRepo, Notice, NoticeRepo, PathPolicy, PolicyRepo, Project, ProjectRepo,
+    Human, HumanRepo, Notice, NoticeRepo, Passkey, PasskeyRepo, PathPolicy, PolicyRepo, Project, ProjectRepo,
     Storage, UnitOfWork,
 )
 
@@ -418,11 +418,66 @@ class SqliteEvents(_Base, EventRepo):
         return [self._row(r) for r in rows]
 
 
+class SqlitePasskeys(_Base, PasskeyRepo):
+    @staticmethod
+    def _row(r) -> Passkey:
+        return Passkey(
+            r["id"], r["code_hash"], r["human_id"], r["project_id"], r["tool"], r["label"],
+            r["expires_at"], r["created_at"], r["used_at"], r["used_by_agent_id"],
+        )
+
+    def add(self, passkey: Passkey) -> None:
+        self.c.execute(
+            "INSERT INTO passkeys (id, code_hash, human_id, project_id, tool, label, expires_at, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (passkey.id, passkey.code_hash, passkey.human_id, passkey.project_id,
+             passkey.tool, passkey.label, passkey.expires_at, passkey.created_at),
+        )
+
+    def get_by_code_hash(self, code_hash: str) -> Passkey | None:
+        r = self.c.execute("SELECT * FROM passkeys WHERE code_hash=?", (code_hash,)).fetchone()
+        return self._row(r) if r else None
+
+    def consume(self, passkey_id: str, used_at: str, agent_id: str) -> bool:
+        cur = self.c.execute(
+            "UPDATE passkeys SET used_at=?, used_by_agent_id=? WHERE id=? AND used_at IS NULL",
+            (used_at, agent_id, passkey_id),
+        )
+        return cur.rowcount == 1
+
+
+class SqliteAgentTokens(_Base, AgentTokenRepo):
+    @staticmethod
+    def _row(r) -> AgentToken:
+        return AgentToken(
+            r["token_hash"], r["agent_id"], r["human_id"], r["project_id"],
+            r["created_at"], r["revoked_at"],
+        )
+
+    def add(self, token: AgentToken) -> None:
+        self.c.execute(
+            "INSERT INTO agent_tokens (token_hash, agent_id, human_id, project_id, created_at, revoked_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (token.token_hash, token.agent_id, token.human_id, token.project_id,
+             token.created_at, token.revoked_at),
+        )
+
+    def get(self, token_hash: str) -> AgentToken | None:
+        r = self.c.execute("SELECT * FROM agent_tokens WHERE token_hash=?", (token_hash,)).fetchone()
+        return self._row(r) if r else None
+
+    def revoke_for_agent(self, agent_id: str, revoked_at: str) -> None:
+        self.c.execute("UPDATE agent_tokens SET revoked_at=? WHERE agent_id=? AND revoked_at IS NULL",
+                       (revoked_at, agent_id))
+
+
 class SqliteUnitOfWork(UnitOfWork):
     def __init__(self, conn: sqlite3.Connection):
         self.humans = SqliteHumans(conn)
         self.projects = SqliteProjects(conn)
         self.agents = SqliteAgents(conn)
+        self.passkeys = SqlitePasskeys(conn)
+        self.agent_tokens = SqliteAgentTokens(conn)
         self.claims = SqliteClaims(conn)
         self.contracts = SqliteContracts(conn)
         self.notices = SqliteNotices(conn)

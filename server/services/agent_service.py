@@ -3,19 +3,36 @@
 from __future__ import annotations
 
 import re
+import secrets
 from typing import Any
 
-from server.services import access_service, event_service, lease_service, notice_service, project_service
+from server.services import access_service, auth_service, event_service, lease_service, notice_service, project_service
 from server.services.common import (
-    Caller, Forbidden, Invalid, NotFound, ServiceContext, add_seconds, new_id,
+    Caller, Forbidden, Invalid, NotFound, ServiceContext, Unauthorized, add_seconds, new_id,
 )
-from server.storage.interfaces import Agent, UnitOfWork
+from server.storage.interfaces import Agent, AgentToken, Passkey, UnitOfWork
 
 # Tool names are free-form slugs: the server never hard-codes specific agent tools.
 TOOL_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
 LABEL_MAX = 64
 # Re-announce an existing agent on the event log at most this often.
 SESSION_EVENT_INTERVAL_SECONDS = 600
+_PASSKEY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+PASSKEY_TTL_DEFAULT = 600
+
+
+def _generate_passkey() -> str:
+    raw = "".join(secrets.choice(_PASSKEY_ALPHABET) for _ in range(12))
+    return f"AVCS-{raw[0:4]}-{raw[4:8]}-{raw[8:12]}"
+
+
+def _normalize_passkey(value: str) -> str:
+    cleaned = re.sub(r"[\s-]+", "", (value or "").strip().upper())
+    if cleaned.startswith("AVCS"):
+        cleaned = cleaned[4:]
+    if len(cleaned) != 12 or any(ch not in _PASSKEY_ALPHABET for ch in cleaned):
+        raise Unauthorized("invalid or expired passkey")
+    return f"AVCS-{cleaned[0:4]}-{cleaned[4:8]}-{cleaned[8:12]}"
 
 
 def register_session(ctx: ServiceContext, caller: Caller, project_id: str, tool: str,
@@ -43,6 +60,101 @@ def register_session(ctx: ServiceContext, caller: Caller, project_id: str, tool:
         lease_service.touch_agent(uow, agent.id, project.id, now)
         return {"agent_id": agent.id, "project": project.id, "human": caller.human_name,
                 "tool": tool, "label": label}
+
+
+def create_passkey(ctx: ServiceContext, caller: Caller, project_id: str,
+                   tool: str | None = "custom", label: str | None = None,
+                   ttl_seconds: int = PASSKEY_TTL_DEFAULT) -> dict[str, Any]:
+    """Mint a short-lived, single-use passkey that an agent can redeem via POST /agents/pair."""
+    clean_tool: str | None = None
+    if tool is not None and tool.strip():
+        clean_tool = tool.strip().lower()
+        if not TOOL_RE.match(clean_tool):
+            raise Invalid("tool must be a lowercase slug such as 'antigravity'")
+    clean_label = (label.strip()[:LABEL_MAX] or None) if label is not None else None
+    code = _generate_passkey()
+    code_hash = auth_service.hash_token(code)
+    with ctx.storage.write() as uow:
+        now = ctx.now()
+        project = project_service.get_project(uow, project_id)
+        expires_at = add_seconds(now, ttl_seconds)
+        pk = Passkey(
+            id=new_id("pk"),
+            code_hash=code_hash,
+            human_id=caller.human_id,
+            project_id=project.id,
+            tool=clean_tool,
+            label=clean_label,
+            expires_at=expires_at,
+            created_at=now,
+        )
+        uow.passkeys.add(pk)
+    return {
+        "id": pk.id,
+        "passkey": code,
+        "project": project.id,
+        "human": caller.human_name,
+        "tool": clean_tool,
+        "label": clean_label,
+        "expires_at": expires_at,
+    }
+
+
+def pair_with_passkey(ctx: ServiceContext, passkey: str,
+                      tool: str | None = None, label: str | None = None) -> dict[str, Any]:
+    """Consume a single-use passkey and return a scoped, non-admin agent token + session."""
+    normalized = _normalize_passkey(passkey)
+    code_hash = auth_service.hash_token(normalized)
+    raw_token = auth_service.new_agent_token()
+    token_hash = auth_service.hash_token(raw_token)
+    with ctx.storage.write() as uow:
+        now = ctx.now()
+        pk = uow.passkeys.get_by_code_hash(code_hash)
+        if pk is None or pk.used_at is not None or pk.expires_at <= now:
+            raise Unauthorized("invalid or expired passkey")
+        owner = uow.humans.get(pk.human_id)
+        if owner is None or owner.revoked_at:
+            raise Unauthorized("passkey owner access has been revoked")
+        project = project_service.get_project(uow, pk.project_id)
+
+        resolved_tool = (tool or pk.tool or "custom").strip().lower()
+        if not TOOL_RE.match(resolved_tool):
+            raise Invalid("tool must be a lowercase slug such as 'antigravity'")
+        resolved_label = label if (label is not None and label.strip()) else pk.label
+        if resolved_label is not None:
+            resolved_label = resolved_label.strip()[:LABEL_MAX] or None
+
+        existing_count = len(uow.agents.list(project.id))
+        agent = uow.agents.upsert(Agent(new_id("a"), project.id, owner.id, resolved_tool, resolved_label, None))
+        if agent.revoked_at:
+            raise Forbidden(f"agent session {agent.id} has been revoked by an admin")
+        if not uow.passkeys.consume(pk.id, now, agent.id):
+            raise Unauthorized("passkey has already been used")
+
+        uow.agent_tokens.add(AgentToken(
+            token_hash=token_hash,
+            agent_id=agent.id,
+            human_id=owner.id,
+            project_id=project.id,
+            created_at=now,
+        ))
+        is_new = len(uow.agents.list(project.id)) != existing_count
+        previous_seen = agent.last_seen
+        uow.agents.touch(agent.id, now)
+        if is_new or previous_seen is None or previous_seen < add_seconds(now, -SESSION_EVENT_INTERVAL_SECONDS):
+            event_service.emit(uow, now, project.id, "agent.session",
+                               {"agent_id": agent.id, "human": owner.name, "tool": resolved_tool,
+                                "label": resolved_label}, agent_id=agent.id)
+        lease_service.touch_agent(uow, agent.id, project.id, now)
+        return {
+            "token": raw_token,
+            "agent_id": agent.id,
+            "project": project.id,
+            "human": owner.name,
+            "tool": resolved_tool,
+            "label": resolved_label,
+            "passkey_id": pk.id,
+        }
 
 
 def resolve_agent(ctx: ServiceContext, caller: Caller, agent_id: str) -> Caller:

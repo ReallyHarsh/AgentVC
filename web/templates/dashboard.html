@@ -7,10 +7,10 @@
   <script>
     try { document.documentElement.setAttribute("data-theme", localStorage.getItem("avcs_theme") === "light" ? "light" : "dark"); } catch (e) {}
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=22">
+  <link rel="stylesheet" href="/static/style.css?v=24">
   <script src="/static/vendor/cytoscape.min.js"></script>
   <script src="/static/reducer.js?v=22"></script>
-  <script src="/static/app.js?v=22"></script>
+  <script src="/static/app.js?v=23"></script>
   <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body>
@@ -1606,6 +1606,67 @@
               <span x-text="session ? `${session.human} (${session.tool}${session.label ? ' · ' + session.label : ''})` : ''"></span></span>
           </div>
           <div class="grid">
+            <div class="card span-12">
+              <div class="card-head">
+                <div>
+                  <h2><span class="i head-i" x-html="icon('shield')"></span>Pair an agent with a one-time passkey</h2>
+                  <p class="muted sm">Generate a short-lived, single-use passkey and paste it into your AI agent (no master token exposed).</p>
+                </div>
+              </div>
+              <div class="card-body form">
+                <form class="field-row" @submit.prevent="generatePasskey()">
+                  <label class="field"><span>Tool</span>
+                    <select x-model="passkeyForm.tool">
+                      <option value="antigravity">antigravity</option>
+                      <option value="claude_code">claude_code</option>
+                      <option value="codex">codex</option>
+                      <option value="opencode">opencode</option>
+                      <option value="custom">custom</option>
+                    </select>
+                  </label>
+                  <label class="field"><span>Branch / label (optional)</span>
+                    <input type="text" x-model="passkeyForm.label" placeholder="feat/my-task">
+                  </label>
+                  <label class="field"><span>Expires in</span>
+                    <select x-model.number="passkeyForm.ttl_seconds">
+                      <option value="600">10 minutes</option>
+                      <option value="1800">30 minutes</option>
+                      <option value="3600">60 minutes</option>
+                    </select>
+                  </label>
+                  <div class="form-actions" style="align-self:end">
+                    <button class="btn primary" type="submit" :disabled="generatingPasskey" x-text="generatingPasskey ? 'Generating...' : 'Generate Passkey'"></button>
+                  </div>
+                </form>
+                <template x-if="activePasskey">
+                  <div class="note-box" style="display:grid;gap:10px">
+                    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+                      <div>
+                        <span class="muted sm">Single-use passkey (shown once): </span>
+                        <strong class="mono" style="font-size:1.15rem;letter-spacing:0.06em" x-text="activePasskey.passkey"></strong>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:8px">
+                        <span class="badge sm t-warning" x-text="`Expires ${new Date(activePasskey.expires_at).toLocaleTimeString()}`"></span>
+                        <button type="button" class="btn sm" @click="copyPrompt('passkey-raw', activePasskey.passkey)" x-text="copiedStep === 'passkey-raw' ? 'Copied!' : 'Copy Passkey'"></button>
+                      </div>
+                    </div>
+                    <div class="field-row" style="grid-template-columns:1fr 1fr;gap:10px">
+                      <div class="code-block">
+                        <pre class="mono" x-text="passkeyPromptSnippet"></pre>
+                        <button type="button" class="icon-btn sm copy-btn" @click="copyPrompt('passkey-prompt', passkeyPromptSnippet)" :title="copiedStep === 'passkey-prompt' ? 'Copied!' : 'Copy prompt for agent'">
+                          <span class="i" x-html="icon(copiedStep === 'passkey-prompt' ? 'check' : 'copy')"></span></button>
+                      </div>
+                      <div class="code-block">
+                        <pre class="mono" x-text="passkeyCliSnippet"></pre>
+                        <button type="button" class="icon-btn sm copy-btn" @click="copyPrompt('passkey-cli', passkeyCliSnippet)" :title="copiedStep === 'passkey-cli' ? 'Copied!' : 'Copy CLI pair command'">
+                          <span class="i" x-html="icon(copiedStep === 'passkey-cli' ? 'check' : 'copy')"></span></button>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
+
             <form class="card span-4" @submit.prevent="connectSession()">
               <div class="card-head"><h2><span class="step-num">1</span>Register session</h2></div>
               <div class="card-body form">

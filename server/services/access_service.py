@@ -89,6 +89,7 @@ def revoke_agent(ctx: ServiceContext, caller: Caller, agent_id: str, reason: str
             raise Invalid(f"agent {agent_id} is already revoked")
         now = ctx.now()
         uow.agents.set_revoked(agent.id, now, caller.human_name, reason)
+        uow.agent_tokens.revoke_for_agent(agent.id, now)
         released = _abandon_claims(uow, now, agent, f"agent access revoked by admin {caller.human_name}",
                                    caller.human_id)
         event_service.emit(uow, now, agent.project_id, "agent.revoked", {

@@ -15,11 +15,16 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from cli.client import ApiError, AvcsClient, Unreachable, format_api_error
-from cli.workspace import Workspace, WorkspaceError, expand_paths, load_workspace
+from cli.client import ApiError, AvcsClient, Unreachable, format_api_error, pair_with_passkey
+from cli.workspace import (
+    Workspace, WorkspaceError, expand_paths, load_workspace, save_cached_agent_id,
+    save_credentials, session_cache_key,
+)
 
 INSTRUCTIONS = (
-    "AgentVCS coordinates agents editing the same repository. Call get_ledger at task start, "
+    "AgentVCS coordinates agents editing the same repository. If not yet connected and your user "
+    "gives you a passkey (e.g. AVCS-XXXX-XXXX-XXXX), call connect_with_passkey first. "
+    "Call get_ledger at task start, "
     "claim files before editing with working_summary and symbols (if 'contested', read "
     "holder_context to understand what the holder is changing and do NOT edit those paths), "
     "call update_context as you edit or discover caller assumptions, call "
@@ -70,6 +75,50 @@ def _call(fn, *args, **kwargs):
 
 def _paths(paths: list[str]) -> list[str]:
     return _call(expand_paths, paths, _workspace().root)
+
+
+@server.tool()
+def connect_with_passkey(
+    passkey: str,
+    server_url: str = "",
+    tool: str = "",
+    label: str = "",
+) -> dict:
+    """Connect this agent to an AgentVCS server using a single-use passkey from the dashboard.
+
+    Works even before AVCS_TOKEN is configured. Stores the scoped agent token in
+    ~/.avcs/credentials.json and activates the session for all subsequent MCP calls.
+    """
+    ws = _workspace()
+    target_url = (server_url or ws.server_url or "").strip().rstrip("/")
+    if not target_url:
+        raise ToolError("server_url is required (pass server_url or set AVCS_SERVER_URL / .avcs/config.yml)")
+    res = _call(pair_with_passkey, target_url, passkey, tool or None, label or None)
+    token = res["token"]
+    project = res["project"]
+    resolved_tool = res["tool"]
+    resolved_label = res.get("label")
+    save_credentials(target_url, token)
+    key = session_cache_key(target_url, project, resolved_tool, resolved_label, token)
+    if (ws.root / ".avcs").is_dir():
+        save_cached_agent_id(ws.root, key, res["agent_id"])
+    new_ws = Workspace(
+        root=ws.root, server_url=target_url, project=project, token=token,
+        tool=resolved_tool, label=resolved_label, config=ws.config,
+    )
+    client = AvcsClient.from_workspace(new_ws)
+    client.agent_id = res["agent_id"]
+    _state["ws"] = new_ws
+    _state["client"] = client
+    return {
+        "connected": True,
+        "server_url": target_url,
+        "project": project,
+        "human": res["human"],
+        "tool": resolved_tool,
+        "label": resolved_label,
+        "agent_id": res["agent_id"],
+    }
 
 
 @server.tool()

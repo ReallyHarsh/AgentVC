@@ -56,6 +56,30 @@ class Agent:
 
 
 @dataclass
+class Passkey:
+    id: str
+    code_hash: str
+    human_id: str
+    project_id: str
+    tool: str | None
+    label: str | None
+    expires_at: str
+    created_at: str
+    used_at: str | None = None
+    used_by_agent_id: str | None = None
+
+
+@dataclass
+class AgentToken:
+    token_hash: str
+    agent_id: str
+    human_id: str
+    project_id: str
+    created_at: str
+    revoked_at: str | None = None
+
+
+@dataclass
 class ClaimPath:
     path: str
     mode: str
@@ -305,10 +329,31 @@ class EventRepo(ABC):
     def by_type(self, project_id: str, type: str, limit: int = 500) -> list[Event]: ...
 
 
+class PasskeyRepo(ABC):
+    @abstractmethod
+    def add(self, passkey: Passkey) -> None: ...
+    @abstractmethod
+    def get_by_code_hash(self, code_hash: str) -> Passkey | None: ...
+    @abstractmethod
+    def consume(self, passkey_id: str, used_at: str, agent_id: str) -> bool:
+        """Atomically mark a passkey used; returns False if already used."""
+
+
+class AgentTokenRepo(ABC):
+    @abstractmethod
+    def add(self, token: AgentToken) -> None: ...
+    @abstractmethod
+    def get(self, token_hash: str) -> AgentToken | None: ...
+    @abstractmethod
+    def revoke_for_agent(self, agent_id: str, revoked_at: str) -> None: ...
+
+
 class UnitOfWork(ABC):
     humans: HumanRepo
     projects: ProjectRepo
     agents: AgentRepo
+    passkeys: PasskeyRepo
+    agent_tokens: AgentTokenRepo
     claims: ClaimRepo
     contracts: ContractRepo
     notices: NoticeRepo
