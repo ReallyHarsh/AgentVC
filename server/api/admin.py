@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, Field
 
 from server.analysis import forecast, honesty
 from server.api.deps import current_human, get_ctx
 from server.gitmirror import GitError
 from server.models.api import PolicySyncRequest, RevokeRequest
-from server.services import access_service, project_service
+from server.services import access_service, auth_service, project_service
 from server.services.common import Caller, Forbidden, ServiceContext
 
 router = APIRouter(tags=["analysis"])
@@ -98,3 +99,48 @@ def revoke_human(name: str, body: RevokeRequest | None = None, caller: Caller = 
 def restore_human(name: str, caller: Caller = Depends(current_human), ctx: ServiceContext = Depends(get_ctx)):
     """Admin: re-enable a revoked human's existing token."""
     return access_service.restore_human(ctx, caller, name)
+class CreateHumanRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    is_admin: bool = False
+
+
+class CreateProjectRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    repo_url: str | None = Field(default=None, max_length=500)
+    default_branch: str | None = Field(default="main", max_length=128)
+
+
+@router.post("/admin/humans", tags=["admin"])
+def create_human(body: CreateHumanRequest, caller: Caller = Depends(current_human),
+                 ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: create a new human and return their Bearer token once."""
+    if not caller.is_admin:
+        raise Forbidden("creating users requires an admin")
+    human, token = auth_service.create_human(ctx, body.name.strip(), body.is_admin)
+    return {"name": human.name, "is_admin": human.is_admin, "token": token}
+
+
+@router.post("/admin/humans/{name}/rotate", tags=["admin"])
+def rotate_human_token(name: str, caller: Caller = Depends(current_human),
+                       ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: issue a fresh Bearer token for an existing human (shown once)."""
+    if not caller.is_admin:
+        raise Forbidden("rotating tokens requires an admin")
+    token = auth_service.rotate_token(ctx, name)
+    return {"name": name, "token": token}
+
+
+@router.post("/admin/projects", tags=["admin"])
+def create_project(body: CreateProjectRequest, caller: Caller = Depends(current_human),
+                   ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: create or update a project from the dashboard."""
+    if not caller.is_admin:
+        raise Forbidden("creating projects requires an admin")
+    project = project_service.upsert_project(
+        ctx,
+        body.id.strip(),
+        (body.repo_url or "").strip() or None,
+        (body.default_branch or "main").strip(),
+        {},
+    )
+    return {"id": project.id, "repo_url": project.repo_url, "default_branch": project.default_branch}
