@@ -73,3 +73,15 @@ class ContextStore:
         if raw is None:
             return None
         return json.loads(raw)
+
+    def clear(self) -> int:
+        """Delete all avcs:ctx:* entries from Redis or in-memory store."""
+        if self._client is not None:
+            keys = list(self._client.scan_iter(match="avcs:ctx:*"))
+            if keys:
+                self._client.delete(*keys)
+            return len(keys)
+        with self._lock:
+            count = len(self._memory)
+            self._memory.clear()
+            return count

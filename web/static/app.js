@@ -268,6 +268,8 @@ function dashboard(project, isAdmin) {
     passkeyForm: { tool: "antigravity", label: "", ttl_seconds: 600 },
     activePasskey: null,
     generatingPasskey: false,
+    resetConfirmText: "",
+    resettingSystem: false,
     actionForm: { paths: "", intent: "", mode: "exclusive", branch: "" },
     actionOutput: "",
     noticeOpen: {},
@@ -1549,6 +1551,28 @@ function dashboard(project, isAdmin) {
         this.toast(`Passkey generation failed: ${err.message}`, "critical");
       } finally {
         this.generatingPasskey = false;
+      }
+    },
+    async resetWholeSystem() {
+      if (this.resetConfirmText.trim() !== "RESET") return;
+      this.resettingSystem = true;
+      try {
+        const res = await api("/admin/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify({ confirm: "RESET" }),
+        });
+        this.resetConfirmText = "";
+        this.activePasskey = null;
+        this.session = null;
+        try { sessionStorage.removeItem(this._sessionStorageKey()); } catch (err) {}
+        this.events = [];
+        this.toast(`System reset complete — cleared ${res.total_deleted} records`);
+        window.location.reload();
+      } catch (err) {
+        this.toast(`Reset failed: ${err.message}`, "critical");
+      } finally {
+        this.resettingSystem = false;
       }
     },
     async connectSession() {

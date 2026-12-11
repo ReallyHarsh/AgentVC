@@ -10,7 +10,7 @@ from server.api.deps import current_human, get_ctx
 from server.gitmirror import GitError
 from server.models.api import PolicySyncRequest, RevokeRequest
 from server.services import access_service, auth_service, project_service
-from server.services.common import Caller, Forbidden, ServiceContext
+from server.services.common import Caller, Forbidden, Invalid, ServiceContext
 
 router = APIRouter(tags=["analysis"])
 
@@ -130,6 +130,36 @@ def rotate_human_token(name: str, caller: Caller = Depends(current_human),
         raise Forbidden("rotating tokens requires an admin")
     token = auth_service.rotate_token(ctx, name)
     return {"name": name, "token": token}
+
+
+class ResetSystemRequest(BaseModel):
+    confirm: str = Field(min_length=1, max_length=16)
+
+
+@router.post("/admin/reset", tags=["admin"])
+def reset_system(body: ResetSystemRequest, request: Request, caller: Caller = Depends(current_human),
+                 ctx: ServiceContext = Depends(get_ctx)):
+    """Admin: wipe all runtime ledger state (agents, claims, contracts, passkeys, events, context)
+    while preserving human accounts, projects, and path policies."""
+    if not caller.is_admin:
+        raise Forbidden("resetting the system requires an admin")
+    if body.confirm.strip() != "RESET":
+        raise Invalid("type RESET in the confirm field to reset the system")
+    reset_fn = getattr(ctx.storage, "reset_runtime_state", None)
+    if reset_fn is None:
+        raise Invalid("storage backend does not support runtime reset")
+    deleted = reset_fn()
+    context_cleared = 0
+    store = getattr(request.app.state, "context_store", None)
+    if store is not None and hasattr(store, "clear"):
+        context_cleared = store.clear()
+    total = sum(deleted.values()) + context_cleared
+    return {
+        "ok": True,
+        "deleted": {**deleted, "context": context_cleared},
+        "total_deleted": total,
+        "preserved": ["humans", "projects", "path_policies"],
+    }
 
 
 @router.post("/admin/projects", tags=["admin"])

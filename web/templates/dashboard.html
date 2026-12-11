@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/static/style.css?v=24">
   <script src="/static/vendor/cytoscape.min.js"></script>
   <script src="/static/reducer.js?v=22"></script>
-  <script src="/static/app.js?v=23"></script>
+  <script src="/static/app.js?v=24"></script>
   <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body>
@@ -1825,6 +1825,26 @@
                       </li>
                     </template>
                   </ol>
+                </div>
+              </div>
+
+              <div class="card danger-zone">
+                <div class="card-head">
+                  <div>
+                    <h2><span class="i head-i t-critical" x-html="icon('alert')"></span>Danger Zone — Reset whole system</h2>
+                    <p class="card-sub">Wipes all agents, claims, contracts, notices, decisions, honesty scores, forecasts, passkeys, scoped agent tokens, events, and context cache. Preserves human accounts/tokens, projects, and path policies.</p>
+                  </div>
+                </div>
+                <div class="card-body form">
+                  <form class="field-row" @submit.prevent="resetWholeSystem()">
+                    <label class="field"><span>Type <code class="mono">RESET</code> to confirm</span>
+                      <input type="text" class="mono" x-model="resetConfirmText" placeholder="RESET" autocomplete="off">
+                    </label>
+                    <div class="form-actions" style="align-self:end">
+                      <button type="submit" class="btn danger" :disabled="resettingSystem || !live || resetConfirmText.trim() !== 'RESET'"
+                              x-text="resettingSystem ? 'Resetting...' : 'Reset Whole System'"></button>
+                    </div>
+                  </form>
                 </div>
               </div>
             </div>

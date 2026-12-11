@@ -544,6 +544,37 @@ class SqliteStorage(Storage):
         finally:
             conn.close()
 
+    def reset_runtime_state(self) -> dict[str, int]:
+        """Clear all runtime/demo tables in FK-safe order while preserving humans, projects, and policies."""
+        tables = (
+            "events",
+            "forecasts",
+            "honesty",
+            "decisions",
+            "notices",
+            "contracts",
+            "claim_paths",
+            "claims",
+            "passkeys",
+            "agent_tokens",
+            "agents",
+        )
+        deleted: dict[str, int] = {}
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for table in tables:
+                    cur = conn.execute(f"DELETE FROM {table}")
+                    deleted[table] = cur.rowcount if cur.rowcount >= 0 else 0
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
+        return deleted
+
     @contextmanager
     def read(self) -> Iterator[UnitOfWork]:
         conn = self._connect()
