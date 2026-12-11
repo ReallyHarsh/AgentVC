@@ -423,7 +423,52 @@
               <input type="search" x-model.debounce.150ms="claimQuery" placeholder="Filter by path, agent, branch or intent" aria-label="Filter claims">
             </label>
           </div>
+<label class="search">
+              <span class="i" x-html="icon('search')"></span>
+              <input type="search" x-model.debounce.150ms="claimQuery" placeholder="Filter by path, agent, branch or intent" aria-label="Filter claims">
+            </label>
+            <button class="btn primary" type="button" @click="quickClaimOpen = !quickClaimOpen" :disabled="!live">
+              <span class="i" x-html="icon('plus')"></span>
+              <span x-text="quickClaimOpen ? 'Close' : 'New Claim'"></span>
+            </button>
+          </div>
 
+          <template x-if="quickClaimOpen">
+            <form class="card" @submit.prevent="quickClaimAuto()">
+              <div class="card-head">
+                <div>
+                  <h2><span class="i head-i" x-html="icon('lock')"></span>Claim files or folders</h2>
+                  <p class="card-sub">Automatically connects a browser agent session if you don't have one active yet.</p>
+                </div>
+              </div>
+              <div class="card-body form">
+                <div class="field-row">
+                  <label class="field"><span>Paths (comma-separated)</span>
+                    <input type="text" x-model="actionForm.paths" placeholder="server/api/admin.py, web/static/app.js" required>
+                  </label>
+                  <label class="field"><span>Branch</span>
+                    <input type="text" x-model="actionForm.branch" placeholder="feat/my-task">
+                  </label>
+                  <label class="field"><span>Mode</span>
+                    <select x-model="actionForm.mode">
+                      <option value="exclusive">exclusive (editing)</option>
+                      <option value="shared">shared (depending)</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="field"><span>Intent (what are you changing?)</span>
+                  <input type="text" x-model="actionForm.intent" placeholder="Add team invite UI to dashboard" required>
+                </label>
+                <div class="form-actions">
+                  <button class="btn primary" type="submit" :disabled="connecting" x-text="connecting ? 'Connecting...' : 'Claim Now'"></button>
+                  <button class="btn" type="button" @click="quickCheck()">Check Availability</button>
+                </div>
+                <template x-if="actionOutput">
+                  <div class="note-box" x-text="actionOutput"></div>
+                </template>
+              </div>
+            </form>
+          </template>
           <template x-if="!claimList.length && claimFilter !== 'released'">
             <div class="empty">
               <span class="empty-icon" x-html="icon('lock')"></span>
@@ -701,7 +746,71 @@
               Either way, the revoked agents' live claims are abandoned so teammates are not blocked.
             </div>
           </div>
+<template x-if="isAdmin">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2><span class="i head-i" x-html="icon('users')"></span>Invite teammate or rotate token</h2>
+                  <p class="card-sub">Generate a personal Bearer token and copy-paste setup command without SSHing into the server.</p>
+                </div>
+              </div>
+              <div class="card-body form">
+                <form class="field-row" @submit.prevent="createHuman()">
+                  <label class="field"><span>Teammate name</span>
+                    <input type="text" x-model="newHumanForm.name" placeholder="e.g. soham" required>
+                  </label>
+                  <label class="check" style="align-self:end;padding-bottom:8px;">
+                    <input type="checkbox" x-model="newHumanForm.is_admin">
+                    <span>Grant admin access</span>
+                  </label>
+                  <div class="form-actions" style="align-self:end;">
+                    <button class="btn primary" type="submit" :disabled="creatingHuman">
+                      <span class="i" x-html="icon('plus')"></span>
+                      <span x-text="creatingHuman ? 'Creating...' : 'Create User & Token'"></span>
+                    </button>
+                  </div>
+                </form>
 
+                <template x-if="humans.length">
+                  <div class="field-row" style="align-items:end;">
+                    <label class="field"><span>Re-issue lost token for existing member</span>
+                      <select x-ref="rotateSelect">
+                        <template x-for="h in humans" :key="h.name">
+                          <option :value="h.name" x-text="`${h.name}${h.is_admin ? ' (admin)' : ''}`"></option>
+                        </template>
+                      </select>
+                    </label>
+                    <div class="form-actions">
+                      <button class="btn" type="button" @click="rotateHumanToken({ name: $refs.rotateSelect.value })">
+                        <span class="i" x-html="icon('key')"></span>Rotate Token
+                      </button>
+                    </div>
+                  </div>
+                </template>
+
+                <template x-if="createdInvite">
+                  <div class="note-box ok stack">
+                    <div>
+                      <strong>Token for <span class="mono" x-text="createdInvite.name"></span></strong>
+                      <span class="muted sm"> — shown once. Send this snippet to your teammate:</span>
+                    </div>
+                    <div class="form-actions">
+                      <code class="mono" x-text="createdInvite.token" style="user-select:all;"></code>
+                      <button class="btn sm" type="button" @click="copyPrompt('tok', createdInvite.token)">
+                        <span class="i" x-html="icon(copiedStep === 'tok' ? 'check' : 'copy')"></span>
+                        <span x-text="copiedStep === 'tok' ? 'Copied token' : 'Copy Token'"></span>
+                      </button>
+                      <button class="btn sm primary" type="button" @click="copyPrompt('cmd', inviteSnippet(createdInvite))">
+                        <span class="i" x-html="icon(copiedStep === 'cmd' ? 'check' : 'copy')"></span>
+                        <span x-text="copiedStep === 'cmd' ? 'Copied setup' : 'Copy Full Setup'"></span>
+                      </button>
+                    </div>
+                    <pre class="mono sm" style="margin:0;white-space:pre-wrap;" x-text="inviteSnippet(createdInvite)"></pre>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
           <div class="card">
             <div class="card-head">
               <div><h2><span class="i head-i" x-html="icon('bot')"></span>Agent sessions</h2>
@@ -1502,101 +1611,7 @@
       </template>
 
       <!-- ===================== Admin ===================== -->
-      <template x-if="view === 'admin'">
-        <section class="view">
-          <template x-if="!isAdmin">
-            <div class="empty"><span class="empty-icon" x-html="icon('shield')"></span><h3>Admins only</h3><p>Ask an administrator for access to project controls.</p></div>
-          </template>
-          <template x-if="isAdmin">
-            <div class="stack">
-              <div class="callout">
-                <span class="i t-warning" x-html="icon('alert')"></span>
-                <div><strong>Admin actions change the shared ledger for every agent on this project.</strong>
-                  <span class="muted">Each one asks for confirmation, sends a CSRF header, and is re-checked by the server. Approve and Release live on <a href="#claims">Claims</a>, Force on <a href="#conflicts">Conflicts</a>, and Send notice on <a href="#agents">Agents</a>.</span></div>
-              </div>
-
-              <div class="grid">
-                <div class="card span-5">
-                  <div class="card-head"><h2><span class="i head-i" x-html="icon('database')"></span>Mirror &amp; analysis</h2></div>
-                  <div class="card-body form">
-                    <p class="muted sm">Fetch the read-only repository mirror now, then recompute merge forecasts and honesty scores (<code>POST /admin/sync</code>).</p>
-                    <div class="form-actions">
-                      <button class="btn" @click="syncMirror()" :disabled="syncing || !live">
-                        <span class="i" :class="syncing && 'spin'" x-html="icon('refresh')"></span><span x-text="syncing ? 'Syncing...' : 'Sync Mirror'"></span></button>
-                    </div>
-                    <template x-if="lastSync">
-                      <div class="note-box" :class="lastSync.ok ? 'ok' : 'bad'"><span x-text="lastSync.text"></span><span class="muted mono" x-text="` · ${time(lastSync.at)} UTC`"></span></div>
-                    </template>
-                  </div>
-                  <div class="divider"></div>
-                  <div class="card-head"><h2><span class="i head-i" x-html="icon('present')"></span>Presenter mode</h2>
-                    <label class="switch"><input type="checkbox" x-model="showDemo"><span class="switch-track"></span><span class="sr-only">Presenter mode</span></label>
-                  </div>
-                  <div class="card-body"><p class="muted sm">Shows a demo progress strip on every page. The full checklist is below.</p></div>
-                </div>
-
-                <div class="card span-7 danger-zone">
-                  <div class="card-head">
-                    <div><h2><span class="i head-i" x-html="icon('sliders')"></span>Project Policies (<span class="mono" x-text="project"></span>)</h2>
-                      <p class="card-sub">Server authoritative. Loosening protection asks for explicit confirmation.</p></div>
-                  </div>
-                  <div class="card-body form">
-                    <label class="check"><input type="checkbox" x-model="policyForm.require_claim">
-                      <span><code>require_claim</code>: block unclaimed edits in verify (otherwise warn)</span></label>
-                    <label class="check"><input type="checkbox" x-model="policyForm.disallow_top_level_dir_exclusive">
-                      <span>Block top-level exclusive dirs (e.g. <code>src/</code>)</span></label>
-                    <label class="field inline"><span>Max exclusive paths per claim</span>
-                      <input type="number" min="1" max="500" x-model.number="policyForm.max_exclusive_paths"></label>
-                    <label class="field"><span>Protected patterns (one per line, supports globs like <code>*.lock</code>)</span>
-                      <textarea class="mono" rows="5" x-model="policyForm.protected_text"></textarea></label>
-                    <template x-if="policyDiff.removed.length || policyDiff.added.length">
-                      <div class="policy-diff">
-                        <template x-for="p in policyDiff.removed" :key="'r' + p"><span class="diff-chip del mono" x-text="`− ${p}`"></span></template>
-                        <template x-for="p in policyDiff.added" :key="'a' + p"><span class="diff-chip add mono" x-text="`+ ${p}`"></span></template>
-                      </div>
-                    </template>
-                    <div class="form-actions">
-                      <button class="btn primary" @click="savePolicies()" :disabled="savingPolicies || !live" x-text="savingPolicies ? 'Saving...' : 'Save Policies'"></button>
-                      <button class="btn ghost" @click="resetPolicyForm()">Reset</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="card-head">
-                  <h2>Live Demo Presenter Checklist (Antigravity + OpenCode)</h2>
-                  <span class="count" x-text="`${demoStages.filter(s => s.done).length}/${demoStages.length} complete`"></span>
-                </div>
-                <div class="card-body flush">
-                  <ol class="checklist">
-                    <template x-for="s in demoStages" :key="s.id">
-                      <li class="check-step" :class="s.status">
-                        <span class="check-mark"><span class="i" x-html="icon(s.status === 'done' ? 'check' : (s.status === 'active' ? 'chevronRight' : 'clock'))"></span></span>
-                        <div class="check-main">
-                          <div class="check-title"><span x-text="s.title"></span>
-                            <span class="badge sm" :class="s.status === 'done' ? 't-good' : (s.status === 'active' ? 't-info' : 't-neutral')" x-text="s.status === 'done' ? 'Done' : (s.status === 'active' ? 'Next' : 'Waiting')"></span></div>
-                          <div class="muted sm" x-text="`${s.who} · ${s.detail}`"></div>
-                          <div class="code-block slim">
-                            <pre class="mono" x-text="s.prompt"></pre>
-                            <button class="icon-btn sm copy-btn" @click="copyPrompt(s.id, s.prompt)" :title="copiedStep === s.id ? 'Copied!' : 'Copy prompt'">
-                              <span class="i" x-html="icon(copiedStep === s.id ? 'check' : 'copy')"></span></button>
-                          </div>
-                        </div>
-                      </li>
-                    </template>
-                  </ol>
-                </div>
-              </div>
-            </div>
-          </template>
-        </section>
-      </template>
-
-      </div>
-      </template>
-    </main>
-
+  
     <!-- ===================== Replay bar ===================== -->
     <footer class="replay" aria-label="Time-travel replay">
       <div class="replay-controls">

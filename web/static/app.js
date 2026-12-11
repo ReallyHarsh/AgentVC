@@ -313,6 +313,12 @@ function dashboard(project, isAdmin) {
     humansLoaded: false,
     humansError: "",
     accessBusy: false,
+    newHumanForm: { name: "", is_admin: false },
+    createdInvite: null,
+    newProjectForm: { id: "", repo_url: "", default_branch: "main" },
+    creatingHuman: false,
+    creatingProject: false,
+    quickClaimOpen: false,
     noticeKinds: {},
     revokedNotice: false,
     hoverBucket: null,
@@ -930,6 +936,7 @@ function dashboard(project, isAdmin) {
         { reason: this._lastReason || null });
     },
     async restoreHuman(h) {
+      
       const ok = await this.askConfirm({
         title: `Restore access for ${h.name}?`,
         body: h.revoked_reason ? `Revoked by ${h.revoked_by}: ${h.revoked_reason}` : `Revoked by ${h.revoked_by}`,
@@ -938,7 +945,83 @@ function dashboard(project, isAdmin) {
       });
       if (ok) await this._accessCall(`/admin/humans/${encodeURIComponent(h.name)}/restore`, `Restore ${h.name}`);
     },
-
+inviteSnippet(invite) {
+      if (!invite) return "";
+      const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8000";
+      return [
+        `# 1. Dashboard: ${origin} (sign in with token below)`,
+        `# 2. Local CLI / AI Editors:`,
+        `avcs init --server ${origin} --project ${this.project} --mcp antigravity,opencode,claude_code,codex`,
+        `set AVCS_TOKEN=${invite.token}`,
+        `avcs status`,
+      ].join("\n");
+    },
+    async createHuman() {
+      const name = (this.newHumanForm.name || "").trim();
+      if (!name) return;
+      this.creatingHuman = true;
+      try {
+        const res = await api("/admin/humans", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify({ name, is_admin: Boolean(this.newHumanForm.is_admin) }),
+        });
+        this.createdInvite = res;
+        this.newHumanForm = { name: "", is_admin: false };
+        this.toast(`Created ${res.name} — copy their one-time token now`, "good");
+        this.loadHumans();
+      } catch (err) {
+        this.toast(`Create user failed: ${err.message}`, "critical");
+      } finally { this.creatingHuman = false; }
+    },
+    async rotateHumanToken(h) {
+      const ok = await this.askConfirm({
+        title: `Issue a new token for ${h.name}?`,
+        body: "Their old token will stop working immediately across CLI, MCP, and dashboard.",
+        items: ["A new token will be displayed once so you can share it with them."],
+        tone: "danger", confirmLabel: "Rotate token",
+      });
+      if (!ok) return;
+      try {
+        const res = await api(`/admin/humans/${encodeURIComponent(h.name)}/rotate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: "{}",
+        });
+        this.createdInvite = res;
+        this.toast(`Rotated token for ${h.name}`, "good");
+      } catch (err) {
+        this.toast(`Rotate token failed: ${err.message}`, "critical");
+      }
+    },
+    async createProject() {
+      const id = (this.newProjectForm.id || "").trim();
+      if (!id) return;
+      this.creatingProject = true;
+      try {
+        const res = await api("/admin/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-AVCS-CSRF": "1" },
+          body: JSON.stringify({
+            id,
+            repo_url: (this.newProjectForm.repo_url || "").trim() || null,
+            default_branch: (this.newProjectForm.default_branch || "main").trim() || "main",
+          }),
+        });
+        this.newProjectForm = { id: "", repo_url: "", default_branch: "main" };
+        this.toast(`Project ${res.id} saved — switching...`, "good");
+        setTimeout(() => { window.location = `/?project=${encodeURIComponent(res.id)}`; }, 600);
+      } catch (err) {
+        this.toast(`Create project failed: ${err.message}`, "critical");
+      } finally { this.creatingProject = false; }
+    },
+    async quickClaimAuto() {
+      if (!this.session) {
+        this.sessionForm.tool = this.sessionForm.tool || "custom";
+        await this.connectSession();
+      }
+      if (this.session) await this.quickClaim();
+    },
     // ---- conflict feed ----
     get feedItems() {
       const key = `${this.state.seq}|${this.events.length}|${this.replayIndex}`;
