@@ -242,6 +242,12 @@ class WebhookMergeP(_Payload):
     pr_number: int | None = None
 
 
+class ContextUpdatedP(_Payload):
+    key: str
+    updated_by: str
+    value: Any = None
+
+
 EVENT_PAYLOADS: dict[str, type[_Payload]] = {
     "agent.session": AgentSessionP,
     "agent.revoked": AgentRevokedP,
@@ -273,6 +279,7 @@ EVENT_PAYLOADS: dict[str, type[_Payload]] = {
     "decision.logged": DecisionLoggedP,
     "webhook.push": WebhookPushP,
     "webhook.merge": WebhookMergeP,
+    "context.updated": ContextUpdatedP,
 }
 
 

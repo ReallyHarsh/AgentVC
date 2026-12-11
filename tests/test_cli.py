@@ -80,6 +80,11 @@ def test_init_login_claim_check_release_status(cli_env, monkeypatch):
     r = run("claim", "db/schema.sql", "-i", "migration")
     assert r.exit_code == 4
 
+    world.human("root", admin=True)
+    monkeypatch.setenv("AVCS_TOKEN", world.tokens["ben"])
+    r = run("config", "push")
+    assert r.exit_code != 0
+    monkeypatch.setenv("AVCS_TOKEN", world.tokens["root"])
     r = run("config", "push")
     assert r.exit_code == 0 and "Synced policies" in r.output
 

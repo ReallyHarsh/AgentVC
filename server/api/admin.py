@@ -42,9 +42,11 @@ def get_policies(project_id: str, _: Caller = Depends(current_human), ctx: Servi
 
 
 @router.put("/projects/{project_id}/policies", tags=["admin"])
-def put_policies(project_id: str, body: PolicySyncRequest, _: Caller = Depends(current_human),
+def put_policies(project_id: str, body: PolicySyncRequest, caller: Caller = Depends(current_human),
                  ctx: ServiceContext = Depends(get_ctx)):
     """Sync project policies (require_claim, protected, limits) from .avcs/config.yml."""
+    if not caller.is_admin:
+        raise Forbidden("updating project policies requires an admin")
     return project_service.update_policies(ctx, project_id, body.model_dump(exclude_none=True))
 
 

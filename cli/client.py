@@ -89,8 +89,9 @@ class AvcsClient:
         if agent:
             headers["X-Agent-Id"] = self.ensure_session()
         status, ctype, text = self._send_once(method, path, headers, **kwargs)
-        if status == 404 and agent and self._agent_from_cache:
-            # Cached session may belong to a recreated DB; drop cache and re-register once.
+        if status == 404 and agent and (self._agent_from_cache or "register a session first" in text):
+            # Session may belong to a recreated DB (cached on disk or held in memory by MCP);
+            # drop it and re-register once.
             self.agent_id = None
             self._agent_from_cache = False
             if self.session_root:

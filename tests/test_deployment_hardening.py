@@ -83,3 +83,35 @@ def test_settings_proxy_and_cookie_env(monkeypatch):
     assert s.cookie_secure is True
     assert s.forwarded_allow_ips == "10.0.0.0/8"
     assert s.dev_no_auth is False
+
+
+def test_avcs_client_reregisters_in_memory_session_after_server_reset():
+    """Long-running MCP processes hold agent_id in memory (_agent_from_cache=False);
+    after a server DB reset returns 404 'register a session first', AvcsClient re-registers once."""
+    state = {"sessions": 0, "claims": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/agents/session":
+            state["sessions"] += 1
+            return httpx.Response(200, json={"agent_id": f"a_{state['sessions']}"})
+        if request.url.path == "/claims":
+            state["claims"] += 1
+            if state["claims"] == 1:
+                return httpx.Response(
+                    404,
+                    json={"detail": f"agent {request.headers.get('X-Agent-Id')} not found; register a session first"},
+                )
+            assert request.headers.get("X-Agent-Id") == "a_2"
+            return httpx.Response(200, json={"status": "granted", "claim_id": "c_1"})
+        return httpx.Response(404, json={"detail": "unknown"})
+
+    client = AvcsClient("http://127.0.0.1:8000", token="avcs_test", project="demo",
+                        transport=httpx.MockTransport(handler))
+    try:
+        res = client.claim(["sample_app/app.py"], "Add HTML UI", branch="feat-ui")
+        assert res == {"status": "granted", "claim_id": "c_1"}
+        assert state["sessions"] == 2
+        assert state["claims"] == 2
+        assert client.agent_id == "a_2"
+    finally:
+        client.close()

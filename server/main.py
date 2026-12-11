@@ -68,6 +68,15 @@ def create_app(settings: Settings | None = None, ctx: ServiceContext | None = No
     app.state.mirror = mirror
     app.state.context_store = ContextStore(settings.redis_url)
 
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        return response
+
     @app.exception_handler(ServiceError)
     async def service_error(_: Request, exc: ServiceError):
         return JSONResponse({"detail": exc.message, **exc.details}, status_code=exc.status_code)

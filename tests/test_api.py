@@ -136,10 +136,14 @@ def test_unread_notices_piggybacked_and_policy_sync(api, world):
     assert len(api.get("/inbox", headers=a).json()) == 1
     assert api.post("/claims/check", json={"paths": ["src/other.py"]}, headers=a).json()["unread_notices"] == []
 
-    # PUT /projects/{id}/policies and POST /admin/sync
-    pol = api.put("/projects/demo/policies", json={
+    # PUT /projects/{id}/policies and POST /admin/sync (admin only)
+    denied = api.put("/projects/demo/policies", json={
         "require_claim": True, "protected": ["*.lock"], "max_exclusive_paths": 10,
     }, headers=a)
+    assert denied.status_code == 403
+    pol = api.put("/projects/demo/policies", json={
+        "require_claim": True, "protected": ["*.lock"], "max_exclusive_paths": 10,
+    }, headers=admin)
     assert pol.status_code == 200 and pol.json()["require_claim"] is True
     assert api.post("/admin/sync", headers=a).status_code == 403
     assert api.post("/admin/sync", headers=admin).json()["ok"] is True

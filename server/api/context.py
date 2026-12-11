@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from server.api.deps import get_ctx, optional_agent, project_for
-from server.services import project_service
+from server.services import event_service, project_service
 from server.services.common import Caller, ServiceContext
 
 router = APIRouter(tags=["context"])
@@ -44,13 +44,13 @@ def publish_context(
     )
 
     with ctx.storage.write() as uow:
-        seq = uow.events.append(
+        seq = event_service.emit(
+            uow,
+            ts,
             project_id,
             "context.updated",
-            caller.agent_id,
-            None,
             {"key": body.key, "updated_by": caller.human_name, "value": body.value},
-            ts,
+            agent_id=caller.agent_id,
         )
 
     return {"ok": True, "seq": seq, **entry}
